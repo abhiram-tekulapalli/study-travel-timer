@@ -60,15 +60,7 @@ cp .env.example .env.local
 
 Edit `.env.local`:
 ```env
-# Firebase Configuration
-VITE_FIREBASE_API_KEY=your_api_key
-VITE_FIREBASE_AUTH_DOMAIN=your_project.firebaseapp.com
-VITE_FIREBASE_PROJECT_ID=your_project_id
-VITE_FIREBASE_STORAGE_BUCKET=your_project.appspot.com
-VITE_FIREBASE_MESSAGING_SENDER_ID=your_sender_id
-VITE_FIREBASE_APP_ID=your_app_id
-
-# Gemini API (for AI features)
+# Gemini API (used by the Express feedback endpoint only; never bundled into client JS)
 GEMINI_API_KEY=your_gemini_api_key
 ```
 
@@ -78,7 +70,7 @@ GEMINI_API_KEY=your_gemini_api_key
 npm run dev
 ```
 
-Open [http://localhost:5173](http://localhost:5173)
+Open [http://localhost:3000](http://localhost:3000) — the Express server serves the Vite app via middleware (see `server/index.ts`). Set `PORT` to change it. The Gemini endpoint returns 503 until `GEMINI_API_KEY` is set, and the app works without it.
 
 ### Production Preview
 
@@ -94,43 +86,40 @@ npm run preview
 ```
 study travel timer/
 ├── public/                 # Static assets
+├── server/
+│   └── index.ts            # Express server: Gemini feedback endpoint + Vite/static serving
 ├── src/
-│   ├── components/         # React components (Timer, Sky, Journey, Feedback)
-│   ├── hooks/              # Custom hooks (useTimer, useJourney, useAuth)
-│   ├── services/           # Firebase, Gemini API clients
-│   ├── contexts/           # React context providers
-│   ├── utils/              # Helpers, formatters, constants
-│   ├── styles/             # CSS/Tailwind styles
-│   ├── App.jsx             # Main app component
-│   └── main.jsx            # Entry point
+│   ├── components/         # React components (screens/, Sky, BoardingPass, ...)
+│   ├── constants/          # Static data
+│   ├── hooks/              # useTimer, useFocusWatcher
+│   ├── lib/                # Helpers and formatters
+│   ├── services/           # Audio, notifications, feedback API client
+│   ├── App.tsx             # Main app component
+│   ├── main.tsx            # Entry point
+│   └── types.ts            # Shared types
 ├── .env.example            # Environment template
-├── firebase.json           # Firebase hosting config
 ├── firestore.rules         # Security rules
-├── firestore.indexes.json  # Firestore indexes
-├── vite.config.js          # Vite configuration
+├── firebase-blueprint.json # Firestore data model
+├── security_spec.md        # Security review notes
+├── vite.config.ts          # Vite configuration
 ├── package.json
 └── README.md
 ```
 
 ---
 
-## 🔥 Firebase Setup
+## 🔥 Firebase
 
-1. Create a Firebase project at [console.firebase.google.com](https://console.firebase.google.com)
-2. Enable **Authentication** (Email/Password or Google)
-3. Enable **Firestore Database** (Native mode)
-4. Enable **Hosting** (for production deploy)
-5. Copy config to `.env.local` (see above)
-6. Deploy rules & indexes:
-   ```bash
-   firebase deploy --only firestore:rules,firestore:indexes
-   ```
+**Firestore is not wired up in this build.** `src/services/firebaseService.ts` is a local-only stub and nothing in `src/` imports it — profiles, history and sessions live in browser state. The Firebase web config in `firebase-applet-config.json` is a public client config, not a secret.
+
+If you re-enable Firestore, note that there is **no `firebase.json` or `.firebaserc`** in this repo, so rules are not deployed by any script here (`npm run deploy` publishes static files to GitHub Pages). Apply `firestore.rules` manually.
 
 ### Security Rules
 
-- Users can only read/write their own journeys
-- Journeys validated server-side (duration, distance limits)
-- Admin access via custom claims
+- Users can only read/write their own profile and history
+- `active_pilots` is owner-read, owner-write, with shape validation
+- Signed-in users must have a verified email; session counts cannot be decremented
+- Journey documents are shape-validated by field allowlist
 
 ---
 

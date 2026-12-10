@@ -70,8 +70,12 @@ service cloud.firestore {
     }
 
     match /active_pilots/{userId} {
-      allow read: if isSignedIn();
-      allow write: if isOwner(userId);
+      allow read: if isOwner(userId);
+      allow write: if isOwner(userId)
+                   && isValidId(userId)
+                   && incoming().keys().hasAll(['updatedAt'])
+                   && incoming().keys().size() <= 6
+                   && incoming().updatedAt is number;
     }
   }
 }

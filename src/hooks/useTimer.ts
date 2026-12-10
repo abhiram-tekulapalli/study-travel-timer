@@ -15,6 +15,27 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
   const halfwayNotifiedRef = useRef(false);
   const finishedNotifiedRef = useRef(false);
 
+  // The rAF loop and stop() read live values through refs. Putting them in
+  // dependency arrays instead would recreate stop() on every tick, which tears
+  // down and rebuilds the rAF effect (and restarts audio) once per frame.
+  const sessionRef = useRef<SessionState | null>(initialState);
+  const timeLeftRef = useRef(initialState?.totalTimeMs ?? 0);
+  const distractionsRef = useRef(0);
+  const onFinishRef = useRef(onFinish);
+  onFinishRef.current = onFinish;
+
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
+
+  useEffect(() => {
+    timeLeftRef.current = timeLeft;
+  }, [timeLeft]);
+
+  useEffect(() => {
+    distractionsRef.current = distractions;
+  }, [distractions]);
+
   useEffect(() => {
     setSession(initialState);
     setTimeLeft(initialState?.totalTimeMs ?? 0);
@@ -26,10 +47,12 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
   }, [initialState]);
 
   const stop = useCallback((isManual = false) => {
+    const session = sessionRef.current;
     if (!session) return;
 
     if (rAFRef.current !== null) {
       cancelAnimationFrame(rAFRef.current);
+      rAFRef.current = null;
     }
 
     audioService.stopAll();
@@ -39,6 +62,8 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
       finishedNotifiedRef.current = true;
     }
 
+    const distractions = distractionsRef.current;
+    const timeLeft = timeLeftRef.current;
     const actualDurMs = isManual ? Math.max(0, session.totalTimeMs - timeLeft) : session.totalTimeMs;
     const scoreRaw = 100 - distractions * 10 - session.manualPauses * 5;
     const focusScore = Math.max(0, Math.min(100, scoreRaw));
@@ -62,8 +87,8 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
       weather: (window as any).__LAST_WEATHER || 'clear'
     };
 
-    onFinish(record);
-  }, [distractions, onFinish, session, timeLeft]);
+    onFinishRef.current(record);
+  }, []);
 
   useEffect(() => {
     if (!session || !session.isActive || isPaused) return;
@@ -104,8 +129,10 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
     };
   }, [isPaused, session, stop]);
 
-  const togglePause = () => {
-    if (!session || !session.isActive) return;
+  const togglePause = useCallback(() => {
+    const current = sessionRef.current;
+
+    if (!current || !current.isActive) return;
 
     if (isPaused) {
       const diff = Date.now() - pauseTimeRef.current;
@@ -118,7 +145,7 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
         };
       });
       setIsPaused(false);
-      audioService.playAmbient(session.mode);
+      audioService.playAmbient(current.mode);
       return;
     }
 
@@ -133,7 +160,7 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
       };
     });
     audioService.stopAll();
-  };
+  }, [isPaused]);
 
   const addDistraction = useCallback(() => {
     setDistractions((prev) => prev + 1);

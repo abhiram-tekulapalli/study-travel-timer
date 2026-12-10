@@ -15,7 +15,7 @@ interface JourneyProps {
 }
 
 export const Journey: React.FC<JourneyProps> = ({ initialState, onFinish, onEarlyExit }) => {
-  const { timeLeft, pct, isPaused, togglePause, distractions, addDistraction } = useTimer(initialState, onFinish);
+  const { timeLeft, pct, isPaused, togglePause, distractions, addDistraction, stop } = useTimer(initialState, onFinish);
   const [showNotes, setShowNotes] = useState(false);
   const [showSounds, setShowSounds] = useState(false);
   const [localNotes, setLocalNotes] = useState('');
@@ -123,7 +123,7 @@ export const Journey: React.FC<JourneyProps> = ({ initialState, onFinish, onEarl
         <div className="flex gap-2">
           <button onClick={() => setShowSounds(!showSounds)} className={cn('rounded-lg p-2.5 transition-colors hover:bg-white/10', showSounds ? 'bg-white/5 text-blue-400' : 'text-gray-400')} title="Sound Settings"><Music size={18} /></button>
           <button onClick={() => setShowNotes(!showNotes)} className={cn('rounded-lg p-2.5 transition-colors hover:bg-white/10', showNotes ? 'bg-white/5 text-blue-400' : 'text-gray-400')} title="Notes"><ClipboardList size={18} /></button>
-          <button onClick={onEarlyExit} className="rounded-lg p-2.5 text-red-400 hover:bg-white/10" title="End"><XCircle size={18} /></button>
+          <button onClick={() => stop(true)} className="rounded-lg p-2.5 text-red-400 hover:bg-white/10" title="End"><XCircle size={18} /></button>
         </div>
       </div>
 
