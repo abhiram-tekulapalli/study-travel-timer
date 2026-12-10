@@ -15,7 +15,7 @@ interface JourneyProps {
 }
 
 export const Journey: React.FC<JourneyProps> = ({ initialState, onFinish, onEarlyExit }) => {
-  const { timeLeft, pct, isPaused, togglePause, distractions, addDistraction, stop } = useTimer(initialState, onFinish);
+  const { timeLeft, pct, isPaused, togglePause, distractions, breaks, addDistraction, stop } = useTimer(initialState, onFinish);
   const [showNotes, setShowNotes] = useState(false);
   const [showSounds, setShowSounds] = useState(false);
   const [localNotes, setLocalNotes] = useState('');
@@ -280,6 +280,12 @@ export const Journey: React.FC<JourneyProps> = ({ initialState, onFinish, onEarl
               <p className="text-xs font-bold uppercase tracking-tighter text-amber-500">Penalty</p>
               <span className="rounded-lg bg-red-500/20 px-3 py-1 text-xs font-black tabular-nums text-red-500">{distractions}</span>
             </div>
+            {initialState.pomoEnabled && (
+              <div className="mt-3 flex items-center justify-between">
+                <p className="text-xs font-bold uppercase tracking-tighter text-emerald-500">Breaks</p>
+                <span className="rounded-lg bg-emerald-500/20 px-3 py-1 text-xs font-black tabular-nums text-emerald-500">{breaks}</span>
+              </div>
+            )}
           </div>
         </div>
       </div>

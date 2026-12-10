@@ -9,6 +9,7 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
   const [distractions, setDistractions] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [pct, setPct] = useState(0);
+  const [breaks, setBreaks] = useState(0);
 
   const rAFRef = useRef<number | null>(null);
   const pauseTimeRef = useRef(0);
@@ -21,6 +22,7 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
   const sessionRef = useRef<SessionState | null>(initialState);
   const timeLeftRef = useRef(initialState?.totalTimeMs ?? 0);
   const distractionsRef = useRef(0);
+  const breaksRef = useRef(0);
   const onFinishRef = useRef(onFinish);
   onFinishRef.current = onFinish;
 
@@ -44,6 +46,8 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
     setPct(0);
     halfwayNotifiedRef.current = false;
     finishedNotifiedRef.current = false;
+    breaksRef.current = 0;
+    setBreaks(0);
   }, [initialState]);
 
   const stop = useCallback((isManual = false) => {
@@ -78,7 +82,7 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
       duration: actualDurMs,
       goals: session.goals.length,
       goalsMet: session.goalsMet,
-      breaks: 0,
+      breaks: breaksRef.current,
       distractions,
       pauses: session.manualPauses,
       score: focusScore,
@@ -105,6 +109,25 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
         setPct(1);
         stop(false);
         return;
+      }
+
+      if (session.pomoEnabled) {
+        if (session.nextBreakTime === null) {
+          session.nextBreakTime = now + session.pomoFocus * 60000;
+        } else if (session.breakUntil === null && now >= session.nextBreakTime) {
+          breaksRef.current += 1;
+          setBreaks(breaksRef.current);
+          session.breakUntil = now + session.pomoBreak * 60000;
+          session.nextBreakTime = session.breakUntil + session.pomoFocus * 60000;
+          NotificationService.notify('Break time', {
+            body: 'Step away for a few minutes, then resume your focus block.',
+            tag: 'pomo-break'
+          });
+          audioService.stopAll();
+        } else if (session.breakUntil !== null && now >= session.breakUntil) {
+          session.breakUntil = null;
+          audioService.playAmbient(session.mode);
+        }
       }
 
       const currentPct = 1 - left / session.totalTimeMs;
@@ -141,7 +164,9 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
         return {
           ...prev,
           isPaused: false,
-          endTime: prev.endTime + diff
+          endTime: prev.endTime + diff,
+          nextBreakTime: prev.nextBreakTime === null ? null : prev.nextBreakTime + diff,
+          breakUntil: prev.breakUntil === null ? null : prev.breakUntil + diff
         };
       });
       setIsPaused(false);
@@ -172,6 +197,7 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
     isPaused,
     togglePause,
     distractions,
+    breaks,
     addDistraction,
     setSession,
     stop

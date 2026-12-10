@@ -58,5 +58,6 @@ export interface SessionState {
   pomoFocus: number;
   pomoBreak: number;
   nextBreakTime: number | null;
+  breakUntil: number | null;
   vehicleId: string;
 }

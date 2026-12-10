@@ -111,6 +111,7 @@ export const Booking: React.FC<BookingProps> = ({ onBook, weather = 'clear', onA
       pomoFocus,
       pomoBreak,
       nextBreakTime: null,
+      breakUntil: null,
       vehicleId
     });
   };
