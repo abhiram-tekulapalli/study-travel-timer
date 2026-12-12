@@ -2,18 +2,18 @@
   "name": "study-travel-timer",
   "description": "A gamified flight-simulator focus timer that turns study sessions into journeys.",
   "author": "tekulapalli abhiram (pokephantom98765)",
-  "homepage": "https://pokephantom98765.github.io/study-travel-timer",
+  "homepage": "https://abhiram-tekulapalli.github.io/study-travel-timer",
   "private": true,
   "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server/index.ts",
     "build": "vite build",
+    "build:pages": "vite build --base=/study-travel-timer/",
     "preview": "tsx server/index.ts --production",
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
     "lint": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json",
-    "predeploy": "npm run build",
-    "deploy": "gh-pages -d dist"
+    "deploy": "npm run build:pages && gh-pages -d dist"
   },
   "dependencies": {
     "@google/genai": "^1.29.0",
