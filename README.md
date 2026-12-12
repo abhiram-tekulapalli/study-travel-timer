@@ -110,7 +110,7 @@ study travel timer/
 
 ## 🔥 Firebase
 
-**Firestore is not wired up in this build.** `src/services/firebaseService.ts` is a local-only stub and nothing in `src/` imports it — profiles, history and sessions live in browser state. The Firebase web config in `firebase-applet-config.json` is a public client config, not a secret.
+**Firestore is not wired up in this build.** There is no Firebase client code in `src/` — profiles, history and sessions live in browser state only, and nothing syncs across devices.
 
 If you re-enable Firestore, note that there is **no `firebase.json` or `.firebaserc`** in this repo, so rules are not deployed by any script here (`npm run deploy` publishes static files to GitHub Pages). Apply `firestore.rules` manually.
 
