@@ -89,7 +89,7 @@ study travel timer/
 ├── server/
 │   └── index.ts            # Express server: Gemini feedback endpoint + Vite/static serving
 ├── src/
-│   ├── components/         # React components (screens/, Sky, BoardingPass, ...)
+│   ├── components/         # React components (screens/, Sky, Sky3D, BoardingPass, ...)
 │   ├── constants/          # Static data
 │   ├── hooks/              # useTimer, useFocusWatcher
 │   ├── lib/                # Helpers and formatters
