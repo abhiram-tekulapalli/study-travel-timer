@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Sky } from './components/Sky';
+import { Sky3D } from './components/Sky3D';
 import { Booking } from './components/screens/Booking';
 import { About } from './components/screens/About';
 import { JourneyRecord, Profile, SessionState } from './types';
@@ -77,6 +78,7 @@ export default function App() {
   return (
     <div className="relative min-h-[100dvh] w-full overflow-hidden font-sans">
       <Sky mode={session?.mode ?? 'flight'} weather={weather} />
+      <Sky3D mode={session?.mode ?? 'flight'} weather={weather} progress={session?.isActive ? 0.5 : 0} />
 
       <main className="relative z-10 h-[100dvh] w-full overflow-y-auto overscroll-contain [padding-bottom:env(safe-area-inset-bottom)]">
         {screen === 'booking' && (
