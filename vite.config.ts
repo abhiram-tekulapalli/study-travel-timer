@@ -8,9 +8,9 @@ export default defineConfig(({ mode, command }) => {
 
   return {
     plugins: [react(), tailwindcss()],
-    // GitHub Pages serves the project under /<repo>/. The Express dev/preview
-    // server serves it from the root, so the base is only applied at deploy time.
-    base: command === 'build' ? '/study-travel-timer/' : '/',
+    // Root hosting (Vercel / Express) serves from '/'. GitHub Pages deploys
+    // override this via `npm run build:pages` (`vite build --base=/study-travel-timer/`).
+    base: '/',
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
