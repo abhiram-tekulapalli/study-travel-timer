@@ -1,4 +1,5 @@
 export type TravelMode = 'flight' | 'train' | 'bus';
+export type JourneyPhase = 'idle' | 'departing' | 'cruising' | 'arriving';
 
 export interface City {
   code: string;

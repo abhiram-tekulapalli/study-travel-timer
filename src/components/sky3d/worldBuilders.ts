@@ -1,9 +1,12 @@
 import * as THREE from 'three';
+import { TravelMode } from '../../types';
 
 export interface VehicleHandles {
   root: THREE.Group;
   strobes: THREE.Mesh[];
   wheels: THREE.Object3D[];
+  gearGroup?: THREE.Group;
+  exhausts?: THREE.Mesh[];
 }
 
 export interface CorridorHandles {
@@ -22,9 +25,152 @@ export interface CorridorHandles {
   trackLength: number;
 }
 
+export interface SignboardHandles {
+  root: THREE.Group;
+  canvas: HTMLCanvasElement;
+  texture: THREE.CanvasTexture;
+  accentMat: THREE.MeshBasicMaterial;
+}
+
+export interface AirportRunwayHandles {
+  root: THREE.Group;
+  dashes: THREE.InstancedMesh;
+  dashZ: Float32Array;
+  edgeLights: THREE.InstancedMesh;
+  lightZ: Float32Array;
+  signboard: SignboardHandles;
+  runwayLength: number;
+}
+
+export interface StationTerminalHandles {
+  root: THREE.Group;
+  signboard: SignboardHandles;
+}
+
+export function createPlaceSignboard(maxAnisotropy = 4): SignboardHandles {
+  const root = new THREE.Group();
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = Math.max(1, Math.min(8, maxAnisotropy));
+
+  const postMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    metalness: 0.78,
+    roughness: 0.32,
+  });
+
+  const bezelMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    metalness: 0.5,
+    roughness: 0.4,
+  });
+
+  const accentMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+
+  const postGeo = new THREE.BoxGeometry(0.11, 1.9, 0.11);
+  [-1.18, 1.18].forEach((px) => {
+    const post = new THREE.Mesh(postGeo, postMat);
+    post.position.set(px, 0.95, 0);
+    root.add(post);
+  });
+
+  const bezel = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.56, 0.14), bezelMat);
+  bezel.position.set(0, 1.98, 0);
+  root.add(bezel);
+
+  const ledBar = new THREE.Mesh(new THREE.BoxGeometry(3.12, 0.08, 0.18), accentMat);
+  ledBar.position.set(0, 2.74, 0.01);
+  root.add(ledBar);
+
+  const faceGeo = new THREE.PlaneGeometry(3.04, 1.4);
+  const faceMat = new THREE.MeshBasicMaterial({ map: texture });
+  const faceFront = new THREE.Mesh(faceGeo, faceMat);
+  faceFront.position.set(0, 1.98, 0.075);
+  root.add(faceFront);
+
+  const faceBack = new THREE.Mesh(faceGeo, faceMat);
+  faceBack.position.set(0, 1.98, -0.075);
+  faceBack.rotation.y = Math.PI;
+  root.add(faceBack);
+
+  return { root, canvas, texture, accentMat };
+}
+
+export function updatePlaceSignboard(
+  handles: SignboardHandles,
+  mode: TravelMode,
+  roleText: string,
+  code: string,
+  cityName: string
+) {
+  const { canvas, texture, accentMat } = handles;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const palette =
+    mode === 'train'
+      ? { bg: '#061a14', band: '#059669', accent: '#34d399', accentHex: 0x34d399, sub: '#a7f3d0' }
+      : mode === 'bus'
+        ? { bg: '#1c1206', band: '#d97706', accent: '#fbbf24', accentHex: 0xfbbf24, sub: '#fde68a' }
+        : { bg: '#081326', band: '#2563eb', accent: '#38bdf8', accentHex: 0x38bdf8, sub: '#bae6fd' };
+
+  accentMat.color.setHex(palette.accentHex);
+
+  const w = canvas.width;
+  const h = canvas.height;
+
+  ctx.fillStyle = palette.bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle frame & top status band
+  ctx.fillStyle = palette.band;
+  ctx.fillRect(0, 0, w, 54);
+
+  ctx.strokeStyle = palette.accent;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(6, 6, w - 12, h - 12);
+
+  // Header label
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '700 24px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(roleText.toUpperCase(), w / 2, 29);
+
+  // Primary hub code / short name
+  const displayCode = code.trim() || 'HUB';
+  const sameAsCity = displayCode.toLowerCase() === cityName.trim().toLowerCase();
+
+  if (sameAsCity) {
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 54px "Outfit", system-ui, sans-serif';
+    ctx.fillText(cityName.toUpperCase(), w / 2, 138, w - 48);
+
+    ctx.fillStyle = palette.sub;
+    ctx.font = '600 22px "JetBrains Mono", monospace';
+    ctx.fillText(mode === 'bus' ? 'EXPRESS BAY' : 'TERMINAL', w / 2, 206);
+  } else {
+    ctx.fillStyle = palette.accent;
+    ctx.font = '800 72px "JetBrains Mono", monospace';
+    ctx.fillText(displayCode.toUpperCase(), w / 2, 126, w - 48);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '700 34px "Outfit", system-ui, sans-serif';
+    ctx.fillText(cityName.toUpperCase(), w / 2, 202, w - 48);
+  }
+
+  texture.needsUpdate = true;
+}
+
 export function createAirlinerGroup(): VehicleHandles {
   const root = new THREE.Group();
   const strobes: THREE.Mesh[] = [];
+  const exhausts: THREE.Mesh[] = [];
 
   const bodyMat = new THREE.MeshStandardMaterial({
     color: 0xeef4ff,
@@ -41,7 +187,7 @@ export function createAirlinerGroup(): VehicleHandles {
   const accentMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
     emissive: 0x0ea5e9,
-    emissiveIntensity: 0.4,
+    emissiveIntensity: 0.45,
     metalness: 0.5,
     roughness: 0.25,
   });
@@ -58,7 +204,6 @@ export function createAirlinerGroup(): VehicleHandles {
     roughness: 0.32,
   });
 
-  // Tapered fuselage
   const points: THREE.Vector2[] = [];
   const steps = 16;
   for (let i = 0; i <= steps; i++) {
@@ -76,7 +221,6 @@ export function createAirlinerGroup(): VehicleHandles {
   fuselageGeo.rotateX(Math.PI / 2);
   root.add(new THREE.Mesh(fuselageGeo, bodyMat));
 
-  // Livery spine & cockpit visor
   const stripeGeo = new THREE.CylinderGeometry(0.326, 0.326, 2.2, 14, 1, true, -0.35, 0.7);
   stripeGeo.rotateX(Math.PI / 2);
   const stripe = new THREE.Mesh(stripeGeo, liveryMat);
@@ -88,7 +232,6 @@ export function createAirlinerGroup(): VehicleHandles {
   cockpit.rotation.x = 0.28;
   root.add(cockpit);
 
-  // Swept wings
   const wingShape = new THREE.Shape();
   wingShape.moveTo(0, 0.42);
   wingShape.lineTo(2.25, -0.72);
@@ -114,7 +257,6 @@ export function createAirlinerGroup(): VehicleHandles {
   leftWing.rotation.z = -0.045;
   root.add(leftWing);
 
-  // Winglets
   const wingletGeo = new THREE.BoxGeometry(0.038, 0.3, 0.22);
   const rWinglet = new THREE.Mesh(wingletGeo, liveryMat);
   rWinglet.position.set(2.38, 0.16, -0.7);
@@ -126,7 +268,6 @@ export function createAirlinerGroup(): VehicleHandles {
   lWinglet.rotation.set(0, 0.18, 0.22);
   root.add(lWinglet);
 
-  // Tail fin & horizontal stabilizers
   const tailShape = new THREE.Shape();
   tailShape.moveTo(0, 0);
   tailShape.lineTo(0.8, 0);
@@ -146,7 +287,6 @@ export function createAirlinerGroup(): VehicleHandles {
   hStab.position.set(0, 0.07, -1.78);
   root.add(hStab);
 
-  // Twin engines
   const nacelleGeo = new THREE.CylinderGeometry(0.15, 0.13, 0.68, 12);
   nacelleGeo.rotateX(Math.PI / 2);
   const ringGeo = new THREE.TorusGeometry(0.135, 0.016, 6, 14);
@@ -165,9 +305,30 @@ export function createAirlinerGroup(): VehicleHandles {
     glow.rotation.x = -Math.PI / 2;
     glow.position.set(x, -0.16, -0.42);
     root.add(glow);
+    exhausts.push(glow);
   });
 
-  // Navigation strobes
+  // Retractable landing gear struts for runway takeoff & touchdown
+  const gearGroup = new THREE.Group();
+  const strutGeo = new THREE.CylinderGeometry(0.028, 0.028, 0.24, 6);
+  const tireGeo = new THREE.CylinderGeometry(0.085, 0.085, 0.06, 10);
+  tireGeo.rotateZ(Math.PI / 2);
+  [
+    [0, 1.05],
+    [-0.45, -0.25],
+    [0.45, -0.25],
+  ].forEach(([gx, gz]) => {
+    const strut = new THREE.Mesh(strutGeo, darkMetalMat);
+    strut.position.set(gx, -0.34, gz);
+    gearGroup.add(strut);
+
+    const tire = new THREE.Mesh(tireGeo, darkMetalMat);
+    tire.position.set(gx, -0.45, gz);
+    gearGroup.add(tire);
+  });
+  gearGroup.visible = false;
+  root.add(gearGroup);
+
   const strobeGeo = new THREE.SphereGeometry(0.052, 6, 6);
   const port = new THREE.Mesh(strobeGeo, new THREE.MeshBasicMaterial({ color: 0xef4444 }));
   port.position.set(-2.4, 0.3, -0.72);
@@ -184,7 +345,6 @@ export function createAirlinerGroup(): VehicleHandles {
   root.add(tailStrobe);
   strobes.push(tailStrobe);
 
-  // Contrails
   const contrailGeo = new THREE.PlaneGeometry(0.07, 7.0);
   contrailGeo.rotateX(-Math.PI / 2);
   const contrailMat = new THREE.MeshBasicMaterial({
@@ -200,7 +360,7 @@ export function createAirlinerGroup(): VehicleHandles {
     root.add(trail);
   });
 
-  return { root, strobes, wheels: [] };
+  return { root, strobes, wheels: [], gearGroup, exhausts };
 }
 
 export function createTrainGroup(): VehicleHandles {
@@ -271,7 +431,6 @@ export function createTrainGroup(): VehicleHandles {
     });
   });
 
-  // Aerodynamic nose
   const noseGeo = new THREE.ConeGeometry(0.56, 1.35, 4);
   noseGeo.rotateY(Math.PI / 4);
   noseGeo.rotateX(Math.PI / 2);
@@ -376,6 +535,191 @@ export function createBusGroup(): VehicleHandles {
   strobes.push(tailBar);
 
   return { root, strobes, wheels };
+}
+
+/**
+ * Flight-mode airport runway + control tower + dynamic 3D place signboard for takeoff & landing.
+ */
+export function createAirportRunwayGroup(maxAnisotropy = 4): AirportRunwayHandles {
+  const root = new THREE.Group();
+  const runwayLength = 120;
+
+  const apron = new THREE.Mesh(
+    new THREE.PlaneGeometry(90, runwayLength),
+    new THREE.MeshStandardMaterial({ color: 0x0b1622, roughness: 0.96, metalness: 0.04 })
+  );
+  apron.rotation.x = -Math.PI / 2;
+  apron.position.set(0, -0.05, -26);
+  root.add(apron);
+
+  const tarmac = new THREE.Mesh(
+    new THREE.BoxGeometry(7.2, 0.08, runwayLength),
+    new THREE.MeshStandardMaterial({ color: 0x161f2e, roughness: 0.85, metalness: 0.08 })
+  );
+  tarmac.position.set(0, -0.04, -26);
+  root.add(tarmac);
+
+  // Runway shoulder yellow stripes
+  const edgeMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.72 });
+  const edgeGeo = new THREE.BoxGeometry(0.12, 0.02, runwayLength);
+  [-3.35, 3.35].forEach((x) => {
+    const line = new THREE.Mesh(edgeGeo, edgeMat);
+    line.position.set(x, 0.01, -26);
+    root.add(line);
+  });
+
+  // Runway centerline dashes
+  const dashCount = 20;
+  const dashGeo = new THREE.BoxGeometry(0.16, 0.015, 2.2);
+  const dashMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+  const dashes = new THREE.InstancedMesh(dashGeo, dashMat, dashCount);
+  dashes.frustumCulled = false;
+  const dashZ = new Float32Array(dashCount);
+  for (let i = 0; i < dashCount; i++) {
+    dashZ[i] = 28 - (i / dashCount) * runwayLength;
+  }
+  root.add(dashes);
+
+  // Illuminated runway edge & approach lights
+  const lightCount = 24;
+  const lightGeo = new THREE.SphereGeometry(0.11, 6, 6);
+  const lightMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+  const edgeLights = new THREE.InstancedMesh(lightGeo, lightMat, lightCount);
+  edgeLights.frustumCulled = false;
+  const lightZ = new Float32Array(lightCount);
+  for (let i = 0; i < lightCount; i++) {
+    const pairIdx = Math.floor(i / 2);
+    lightZ[i] = 28 - (pairIdx / (lightCount / 2)) * runwayLength;
+  }
+  root.add(edgeLights);
+
+  // Control tower silhouette alongside runway
+  const towerGroup = new THREE.Group();
+  const towerMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.45, roughness: 0.45 });
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.78, 5.2, 8), towerMat);
+  shaft.position.set(0, 2.6, 0);
+  towerGroup.add(shaft);
+
+  const cab = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.15, 0.85, 0.95, 8),
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.8, roughness: 0.15 })
+  );
+  cab.position.set(0, 5.4, 0);
+  towerGroup.add(cab);
+
+  const cabGlow = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.08, 0.88, 0.35, 8),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+  );
+  cabGlow.position.set(0, 5.38, 0);
+  towerGroup.add(cabGlow);
+
+  const beacon = new THREE.Mesh(
+    new THREE.SphereGeometry(0.16, 6, 6),
+    new THREE.MeshBasicMaterial({ color: 0xef4444 })
+  );
+  beacon.position.set(0, 6.25, 0);
+  towerGroup.add(beacon);
+
+  towerGroup.position.set(7.4, 0, -14);
+  root.add(towerGroup);
+
+  // Runway origin/destination signboard positioned clearly on left side facing camera
+  const signboard = createPlaceSignboard(maxAnisotropy);
+  signboard.root.position.set(-4.65, 0, -2.5);
+  signboard.root.rotation.y = 0.25;
+  root.add(signboard.root);
+
+  return { root, dashes, dashZ, edgeLights, lightZ, signboard, runwayLength };
+}
+
+/**
+ * Train-mode station platform canopy + warm lamps + dynamic station signboard.
+ */
+export function createTrainStationGroup(maxAnisotropy = 4): StationTerminalHandles {
+  const root = new THREE.Group();
+
+  const platformMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.88, metalness: 0.1 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.45 });
+  const pillarMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.4, metalness: 0.7 });
+
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.42, 22), platformMat);
+  deck.position.set(2.55, 0.04, -1.5);
+  root.add(deck);
+
+  const yellowLine = new THREE.Mesh(
+    new THREE.BoxGeometry(0.12, 0.02, 22),
+    new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+  );
+  yellowLine.position.set(0.92, 0.26, -1.5);
+  root.add(yellowLine);
+
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.14, 20), roofMat);
+  roof.position.set(2.65, 2.75, -1.5);
+  roof.rotation.z = -0.06;
+  root.add(roof);
+
+  const pillarGeo = new THREE.CylinderGeometry(0.08, 0.1, 2.55, 8);
+  [-8.5, -3.5, 1.5, 6.5].forEach((pz) => {
+    const pillar = new THREE.Mesh(pillarGeo, pillarMat);
+    pillar.position.set(2.65, 1.48, pz);
+    root.add(pillar);
+  });
+
+  const lightStrip = new THREE.Mesh(
+    new THREE.BoxGeometry(0.24, 0.06, 18),
+    new THREE.MeshBasicMaterial({ color: 0xfef3c7 })
+  );
+  lightStrip.position.set(1.85, 2.66, -1.5);
+  root.add(lightStrip);
+
+  const signboard = createPlaceSignboard(maxAnisotropy);
+  signboard.root.position.set(2.25, 0.25, 3.6);
+  signboard.root.rotation.y = -0.52;
+  signboard.root.scale.setScalar(0.88);
+  root.add(signboard.root);
+
+  return { root, signboard };
+}
+
+/**
+ * Bus-mode express terminal shelter + curb + dynamic bay signboard.
+ */
+export function createBusTerminalGroup(maxAnisotropy = 4): StationTerminalHandles {
+  const root = new THREE.Group();
+
+  const curbMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9, metalness: 0.1 });
+  const canopyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.55 });
+
+  const bayApron = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.14, 15), curbMat);
+  bayApron.position.set(4.1, 0.04, 0.2);
+  root.add(bayApron);
+
+  const shelterBack = new THREE.Mesh(
+    new THREE.BoxGeometry(0.14, 2.1, 9.5),
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.3, metalness: 0.65 })
+  );
+  shelterBack.position.set(4.95, 1.12, 0.2);
+  root.add(shelterBack);
+
+  const shelterRoof = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.14, 10), canopyMat);
+  shelterRoof.position.set(4.1, 2.25, 0.2);
+  root.add(shelterRoof);
+
+  const fascia = new THREE.Mesh(
+    new THREE.BoxGeometry(0.08, 0.14, 9.8),
+    new THREE.MeshBasicMaterial({ color: 0xf59e0b })
+  );
+  fascia.position.set(3.04, 2.24, 0.2);
+  root.add(fascia);
+
+  const signboard = createPlaceSignboard(maxAnisotropy);
+  signboard.root.position.set(3.6, 0.11, 4.4);
+  signboard.root.rotation.y = -0.58;
+  signboard.root.scale.setScalar(0.86);
+  root.add(signboard.root);
+
+  return { root, signboard };
 }
 
 /**
@@ -495,7 +839,7 @@ export function createTrainCorridor(): CorridorHandles {
   const trees = new THREE.InstancedMesh(treeGeo, treeMat, treeCount);
   trees.frustumCulled = false;
   const treeData = Array.from({ length: treeCount }, (_, i) => ({
-    x: (i % 2 === 0 ? -1 : 1) * (6.5 + Math.random() * 11),
+    x: (i % 2 === 0 ? -1 : 1) * (7.5 + Math.random() * 11),
     z: 12 - Math.random() * trackLength,
     s: 0.7 + Math.random() * 0.75,
   }));
@@ -548,11 +892,9 @@ export function createBusCorridor(): CorridorHandles {
 
   const railGeo = new THREE.BoxGeometry(0.08, 0.35, trackLength);
   const railMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.75, roughness: 0.35 });
-  [-2.95, 2.95].forEach((x) => {
-    const r = new THREE.Mesh(railGeo, railMat);
-    r.position.set(x, 0.18, -trackLength * 0.35);
-    root.add(r);
-  });
+  const leftRail = new THREE.Mesh(railGeo, railMat);
+  leftRail.position.set(-2.95, 0.18, -trackLength * 0.35);
+  root.add(leftRail);
 
   const dashCount = 18;
   const dashGeo = new THREE.BoxGeometry(0.14, 0.015, 1.5);
@@ -588,7 +930,7 @@ export function createBusCorridor(): CorridorHandles {
   const trees = new THREE.InstancedMesh(treeGeo, treeMat, treeCount);
   trees.frustumCulled = false;
   const treeData = Array.from({ length: treeCount }, () => ({
-    x: 6.5 + Math.random() * 14,
+    x: 8.0 + Math.random() * 14,
     z: 12 - Math.random() * trackLength,
     s: 0.7 + Math.random() * 0.8,
   }));

@@ -1,20 +1,32 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
+  AirportRunwayHandles,
   CorridorHandles,
   createAirlinerGroup,
+  createAirportRunwayGroup,
   createBusCorridor,
   createBusGroup,
+  createBusTerminalGroup,
   createFlightTerrainChunk,
   createTrainCorridor,
   createTrainGroup,
+  createTrainStationGroup,
+  StationTerminalHandles,
+  updatePlaceSignboard,
   VehicleHandles,
 } from './sky3d/worldBuilders';
+import { JourneyPhase, TravelMode } from '../types';
 
 interface Sky3DProps {
-  mode: 'flight' | 'train' | 'bus';
+  mode: TravelMode;
   weather?: 'clear' | 'rain' | 'cloudy';
   progress?: number;
+  phase?: JourneyPhase;
+  fromCode?: string;
+  fromName?: string;
+  toCode?: string;
+  toName?: string;
   isActive?: boolean;
   isPaused?: boolean;
   className?: string;
@@ -128,6 +140,11 @@ export const Sky3D: React.FC<Sky3DProps> = ({
   mode,
   weather = 'clear',
   progress = 0,
+  phase = 'idle',
+  fromCode = 'DEL',
+  fromName = 'New Delhi',
+  toCode = 'BOM',
+  toName = 'Mumbai',
   isActive = false,
   isPaused = false,
   className,
@@ -135,20 +152,44 @@ export const Sky3D: React.FC<Sky3DProps> = ({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [contextLost, setContextLost] = useState(false);
 
-  const propsRef = useRef({ mode, weather, progress, isActive, isPaused });
-  propsRef.current = { mode, weather, progress, isActive, isPaused };
+  const propsRef = useRef({
+    mode,
+    weather,
+    progress,
+    phase,
+    fromCode,
+    fromName,
+    toCode,
+    toName,
+    isActive,
+    isPaused,
+  });
+  propsRef.current = {
+    mode,
+    weather,
+    progress,
+    phase,
+    fromCode,
+    fromName,
+    toCode,
+    toName,
+    isActive,
+    isPaused,
+  };
 
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
     const isSoftwareGl = detectSoftwareWebGL();
+    const isCoarsePointer = window.matchMedia('(pointer: coarse)').matches;
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let isMobileViewport = container.clientWidth < 768 || isCoarsePointer;
 
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
+        antialias: !isSoftwareGl && !isMobileViewport,
         powerPreference: 'high-performance',
         alpha: false,
       });
@@ -157,10 +198,15 @@ export const Sky3D: React.FC<Sky3DProps> = ({
       return;
     }
 
+    const updatePixelRatio = () => {
+      const targetRatio = isSoftwareGl || isMobileViewport ? 1 : Math.min(window.devicePixelRatio || 1, 1.25);
+      renderer.setPixelRatio(targetRatio);
+    };
+
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.25));
+    updatePixelRatio();
     renderer.shadowMap.enabled = false;
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -176,6 +222,8 @@ export const Sky3D: React.FC<Sky3DProps> = ({
     };
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
+
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
     const scene = new THREE.Scene();
     const fog = new THREE.FogExp2(0x091124, 0.011);
@@ -216,7 +264,7 @@ export const Sky3D: React.FC<Sky3DProps> = ({
     });
     scene.add(new THREE.Mesh(skyGeo, skyMat));
 
-    // Lightweight 3D Starfield Points (zero per-pixel cost!)
+    // Lightweight 3D Starfield Points
     const starCount = 220;
     const starPos = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
@@ -240,11 +288,11 @@ export const Sky3D: React.FC<Sky3DProps> = ({
     const starField = new THREE.Points(starGeo, starMat);
     scene.add(starField);
 
-    // 2. FLIGHT-ONLY World
+    // 2. FLIGHT-ONLY World (Cruise Alpine Terrain + Airport Runway Stage)
     const flightWorld = new THREE.Group();
     const terrainDepth = 96;
-    const terrainA = createFlightTerrainChunk(104, terrainDepth, 26, 22);
-    const terrainB = createFlightTerrainChunk(104, terrainDepth, 26, 22);
+    const terrainA = createFlightTerrainChunk(104, terrainDepth, 22, 18);
+    const terrainB = createFlightTerrainChunk(104, terrainDepth, 22, 18);
     terrainA.position.set(0, -10.5, -18);
     terrainB.position.set(0, -10.5, -18 - terrainDepth);
     flightWorld.add(terrainA, terrainB);
@@ -262,6 +310,12 @@ export const Sky3D: React.FC<Sky3DProps> = ({
     cityLights.computeBoundingSphere();
     flightWorld.add(cityLights);
     scene.add(flightWorld);
+
+    const airportRunway: AirportRunwayHandles = createAirportRunwayGroup(maxAniso);
+    airportRunway.root.visible = false;
+    const flightRunwayStage = new THREE.Group();
+    flightRunwayStage.rotation.y = -0.32;
+    flightRunwayStage.add(airportRunway.root);
 
     // Sky Clouds
     const cloudClusterCount = 12;
@@ -294,23 +348,32 @@ export const Sky3D: React.FC<Sky3DProps> = ({
     cloudsMesh.computeBoundingSphere();
     scene.add(cloudsMesh);
 
-    // 3. TRAIN & BUS Corridors + Hero Vehicles
+    // 3. TRAIN & BUS Corridors + Station/Terminal Stages + Hero Vehicles
     const trainCorridor: CorridorHandles = createTrainCorridor();
+    const trainStation: StationTerminalHandles = createTrainStationGroup(maxAniso);
+    trainStation.root.visible = false;
+
     const busCorridor: CorridorHandles = createBusCorridor();
+    const busTerminal: StationTerminalHandles = createBusTerminalGroup(maxAniso);
+    busTerminal.root.visible = false;
 
     const airliner: VehicleHandles = createAirlinerGroup();
     const train: VehicleHandles = createTrainGroup();
     const bus: VehicleHandles = createBusGroup();
 
+    // Put airliner inside flightRunwayStage during takeoff/landing? Better: keep airliner in flightStage
+    // so cruise yaw (-0.56) and runway alignment share clean world space!
+    flightRunwayStage.add(airliner.root);
+
     const trainStage = new THREE.Group();
     trainStage.rotation.y = -0.35;
-    trainStage.add(trainCorridor.root, train.root);
+    trainStage.add(trainCorridor.root, trainStation.root, train.root);
 
     const busStage = new THREE.Group();
     busStage.rotation.y = -0.35;
-    busStage.add(busCorridor.root, bus.root);
+    busStage.add(busCorridor.root, busTerminal.root, bus.root);
 
-    scene.add(airliner.root, trainStage, busStage);
+    scene.add(flightRunwayStage, trainStage, busStage);
 
     // Wind streaks & Rain
     const streakCount = 24;
@@ -354,16 +417,21 @@ export const Sky3D: React.FC<Sky3DProps> = ({
     let pointerX = 0;
     let pointerY = 0;
     const onPointerMove = (e: PointerEvent) => {
+      if (isCoarsePointer) return;
       pointerX = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
       pointerY = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
     };
     window.addEventListener('pointermove', onPointerMove, { passive: true });
 
+    let viewAspect = Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight);
     const onResize = () => {
       if (!container) return;
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
-      camera.aspect = w / h;
+      viewAspect = w / h;
+      isMobileViewport = w < 768 || isCoarsePointer;
+      updatePixelRatio();
+      camera.aspect = viewAspect;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h, false);
     };
@@ -384,8 +452,36 @@ export const Sky3D: React.FC<Sky3DProps> = ({
     let frameId = 0;
     let disposed = false;
 
+    // Phase choreography clock
+    let trackedPhase: JourneyPhase = propsRef.current.phase ?? 'idle';
+    let phaseElapsed = 0;
+    let lastSignSignature = '';
+
+    // Station / bay / runway scrolling Z anchors
+    let stationZ = 0;
+    let busBayZ = 0;
+    let runwaySignZ = -2.5;
+
     let skyState = getLocalSkyState(new Date());
     let lastClockSync = performance.now();
+
+    const syncSignboards = (curMode: TravelMode, curPhase: JourneyPhase, fCode: string, fName: string, tCode: string, tName: string) => {
+      const isArrival = curPhase === 'arriving';
+      const role = isArrival ? 'ARRIVAL · DESTINATION' : 'DEPARTURE · ORIGIN';
+      const code = isArrival ? tCode : fCode;
+      const name = isArrival ? tName : fName;
+      const sig = `${curMode}|${role}|${code}|${name}`;
+      if (sig === lastSignSignature) return;
+      lastSignSignature = sig;
+
+      if (curMode === 'flight') {
+        updatePlaceSignboard(airportRunway.signboard, 'flight', role, code, name);
+      } else if (curMode === 'train') {
+        updatePlaceSignboard(trainStation.signboard, 'train', role, code, name);
+      } else {
+        updatePlaceSignboard(busTerminal.signboard, 'bus', role, code, name);
+      }
+    };
 
     const afterDraw = (cb: () => void) => {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -408,6 +504,12 @@ export const Sky3D: React.FC<Sky3DProps> = ({
       }
     };
 
+    const scheduleNext = () => {
+      if (disposed || reduceMotion || document.hidden) return;
+      if (isSoftwareGl) afterDraw(tick);
+      else frameId = requestAnimationFrame(tick);
+    };
+
     const tick = () => {
       if (disposed) return;
       const now = performance.now();
@@ -423,11 +525,55 @@ export const Sky3D: React.FC<Sky3DProps> = ({
         mode: curMode,
         weather: curWeather,
         progress: curProgress,
+        phase: curPhase = 'idle',
+        fromCode: fCode = 'DEL',
+        fromName: fName = 'New Delhi',
+        toCode: tCode = 'BOM',
+        toName: tName = 'Mumbai',
         isActive: curActive,
         isPaused: curPaused,
       } = propsRef.current;
 
-      const motionScale = reduceMotion ? 0 : curPaused ? 0.12 : curActive ? 1.3 : 0.78;
+      if (curPhase !== trackedPhase) {
+        trackedPhase = curPhase;
+        phaseElapsed = 0;
+        if (curPhase === 'departing') {
+          stationZ = 0;
+          busBayZ = 0;
+          runwaySignZ = -2.5;
+        } else if (curPhase === 'arriving') {
+          stationZ = 42;
+          busBayZ = 38;
+          runwaySignZ = 24;
+        }
+      }
+      phaseElapsed += dt;
+
+      syncSignboards(curMode, curPhase, fCode, fName, tCode, tName);
+
+      const isDeparting = curPhase === 'departing';
+      const isArriving = curPhase === 'arriving';
+      const depT = isDeparting ? THREE.MathUtils.clamp(phaseElapsed / 4.8, 0, 1) : 1;
+      const arrT = isArriving ? THREE.MathUtils.clamp(phaseElapsed / 4.0, 0, 1) : 0;
+
+      // Adaptive mobile particle scaling
+      const activeCloudClusters = isMobileViewport ? 7 : cloudClusterCount;
+      const activeStreaks = isMobileViewport ? 12 : streakCount;
+      const activeRain = isMobileViewport ? 36 : rainCount;
+      const activeCityLights = isMobileViewport ? 22 : cityLightCount;
+
+      cloudsMesh.count = activeCloudClusters * puffsPerCluster;
+      streaksMesh.count = activeStreaks;
+      rainMesh.count = activeRain;
+      cityLights.count = activeCityLights;
+
+      let phaseMotionScale = curPaused ? 0.12 : curActive ? 1.25 : 0.78;
+      if (isDeparting) {
+        phaseMotionScale = 0.06 + Math.pow(depT, 1.55) * 1.45;
+      } else if (isArriving) {
+        phaseMotionScale = Math.max(0.05, 1.25 * (1 - Math.pow(arrT, 1.35)));
+      }
+      const motionScale = reduceMotion ? 0 : phaseMotionScale;
       elapsed += dt * motionScale;
 
       const { daylight, twilight } = skyState;
@@ -472,51 +618,151 @@ export const Sky3D: React.FC<Sky3DProps> = ({
       const isTrain = curMode === 'train';
       const isBus = curMode === 'bus';
 
-      flightWorld.visible = isFlight;
-      airliner.root.visible = isFlight;
+      flightRunwayStage.visible = isFlight;
+      flightWorld.visible = isFlight && !(isDeparting && depT < 0.65) && !(isArriving && arrT > 0.35);
       trainStage.visible = isTrain;
       busStage.visible = isBus;
 
       const worldSpeed = (isFlight ? 14 : isTrain ? 22 : 16) * motionScale;
 
       if (isFlight) {
-        terrainOffset = (terrainOffset + dt * worldSpeed) % terrainDepth;
-        terrainA.position.z = -18 - terrainOffset;
-        terrainB.position.z = -18 - terrainOffset + terrainDepth;
+        const showRunway = isDeparting || isArriving;
+        airportRunway.root.visible = showRunway;
 
-        const cityGlow = Math.max(0.08, nightFactor);
-        cityMat.color.setRGB(1.0 * cityGlow, 0.85 * cityGlow, 0.5 * cityGlow);
-        for (let i = 0; i < cityLightCount; i++) {
-          const c = citySeeds[i];
-          c.z -= dt * worldSpeed;
-          if (c.z < -terrainDepth * 1.3) c.z += terrainDepth * 1.4;
-          _dummy.position.set(c.x, -9.8, c.z);
-          _dummy.rotation.set(0, 0, 0);
-          _dummy.scale.setScalar(c.scale * (0.65 + 0.35 * nightFactor));
-          _dummy.updateMatrix();
-          cityLights.setMatrixAt(i, _dummy.matrix);
+        if (flightWorld.visible) {
+          terrainOffset = (terrainOffset + dt * worldSpeed) % terrainDepth;
+          terrainA.position.z = -18 - terrainOffset;
+          terrainB.position.z = -18 - terrainOffset + terrainDepth;
+
+          const cityGlow = Math.max(0.08, nightFactor);
+          cityMat.color.setRGB(1.0 * cityGlow, 0.85 * cityGlow, 0.5 * cityGlow);
+          for (let i = 0; i < activeCityLights; i++) {
+            const c = citySeeds[i];
+            c.z -= dt * worldSpeed;
+            if (c.z < -terrainDepth * 1.3) c.z += terrainDepth * 1.4;
+            _dummy.position.set(c.x, -9.8, c.z);
+            _dummy.rotation.set(0, 0, 0);
+            _dummy.scale.setScalar(c.scale * (0.65 + 0.35 * nightFactor));
+            _dummy.updateMatrix();
+            cityLights.setMatrixAt(i, _dummy.matrix);
+          }
+          cityLights.instanceMatrix.needsUpdate = true;
         }
-        cityLights.instanceMatrix.needsUpdate = true;
 
-        const targetRoll = Math.sin(elapsed * 0.75) * 0.09 - pointerX * 0.06;
-        const targetPitch =
-          Math.cos(elapsed * 0.9) * 0.03 +
-          (curActive && curProgress < 0.12 ? 0.14 : curProgress > 0.88 ? -0.1 : 0);
+        if (showRunway) {
+          const runwayRollSpeed = isDeparting
+            ? 2.2 + Math.pow(depT, 1.7) * 32
+            : Math.max(1.2, 26 * (1 - Math.pow(arrT, 1.3)));
+
+          for (let i = 0; i < airportRunway.dashZ.length; i++) {
+            airportRunway.dashZ[i] -= dt * runwayRollSpeed;
+            if (airportRunway.dashZ[i] < 28 - airportRunway.runwayLength) {
+              airportRunway.dashZ[i] += airportRunway.runwayLength;
+            }
+            _dummy.position.set(0, 0.01, airportRunway.dashZ[i]);
+            _dummy.rotation.set(0, 0, 0);
+            _dummy.scale.setScalar(1);
+            _dummy.updateMatrix();
+            airportRunway.dashes.setMatrixAt(i, _dummy.matrix);
+          }
+          airportRunway.dashes.instanceMatrix.needsUpdate = true;
+
+          for (let i = 0; i < airportRunway.lightZ.length; i++) {
+            airportRunway.lightZ[i] -= dt * runwayRollSpeed;
+            if (airportRunway.lightZ[i] < 28 - airportRunway.runwayLength) {
+              airportRunway.lightZ[i] += airportRunway.runwayLength;
+            }
+            const side = i % 2 === 0 ? -3.45 : 3.45;
+            _dummy.position.set(side, 0.09, airportRunway.lightZ[i]);
+            _dummy.rotation.set(0, 0, 0);
+            _dummy.scale.setScalar(1);
+            _dummy.updateMatrix();
+            airportRunway.edgeLights.setMatrixAt(i, _dummy.matrix);
+          }
+          airportRunway.edgeLights.instanceMatrix.needsUpdate = true;
+
+          if (isDeparting) {
+            runwaySignZ = Math.max(-24, -2.5 - Math.pow(Math.max(0, depT - 0.16), 1.4) * 30);
+            airportRunway.signboard.root.position.set(-4.65, 0, runwaySignZ);
+            const dropY = depT > 0.5 ? -smoothstep(0.5, 0.96, depT) * 10.5 : 0;
+            airportRunway.root.position.set(0, dropY, 0);
+          } else {
+            runwaySignZ = THREE.MathUtils.lerp(24, -1.6, smoothstep(0.25, 0.95, arrT));
+            airportRunway.signboard.root.position.set(-4.65, 0, runwaySignZ);
+            const riseY = -10.5 * (1 - smoothstep(0.0, 0.48, arrT));
+            airportRunway.root.position.set(0, riseY, 0);
+          }
+        }
+
+        // Airliner pose across departing / cruising / arriving
+        let planeX = 2.0 + Math.sin(elapsed * 0.55) * 0.45;
+        let planeY = 1.4 + Math.cos(elapsed * 0.9) * 0.25;
+        let planeYaw = -0.56;
+        let targetPitch = Math.cos(elapsed * 0.9) * 0.03;
+        let targetRoll = Math.sin(elapsed * 0.75) * 0.09 - pointerX * 0.06;
+
+        if (isDeparting) {
+          planeX = THREE.MathUtils.lerp(0, 1.4, smoothstep(0.6, 1.0, depT));
+          planeYaw = THREE.MathUtils.lerp(0.0, -0.35, smoothstep(0.6, 1.0, depT));
+          const climbPhase = smoothstep(0.45, 0.95, depT);
+          planeY = THREE.MathUtils.lerp(0.49, 2.05, climbPhase);
+          targetPitch =
+            depT < 0.42
+              ? 0.01
+              : depT < 0.76
+                ? -smoothstep(0.42, 0.65, depT) * 0.24 // nose tilts up (+Z forward -> negative rotation.x raises nose!)
+                : THREE.MathUtils.lerp(-0.24, -0.06, smoothstep(0.76, 1.0, depT));
+          targetRoll = smoothstep(0.68, 1.0, depT) * 0.06;
+          if (airliner.gearGroup) {
+            airliner.gearGroup.visible = depT < 0.74;
+          }
+        } else if (isArriving) {
+          planeX = THREE.MathUtils.lerp(0.9, 0, smoothstep(0.0, 0.45, arrT));
+          planeYaw = THREE.MathUtils.lerp(-0.22, 0, smoothstep(0.0, 0.45, arrT));
+          const descPhase = smoothstep(0.0, 0.56, arrT);
+          planeY = THREE.MathUtils.lerp(2.25, 0.49, descPhase);
+          targetPitch =
+            arrT < 0.38
+              ? 0.14 // gentle nose-down descent
+              : arrT < 0.62
+                ? THREE.MathUtils.lerp(0.14, -0.09, smoothstep(0.38, 0.56, arrT)) // flare before touchdown
+                : THREE.MathUtils.lerp(-0.09, 0, smoothstep(0.62, 0.85, arrT));
+          targetRoll = 0;
+          if (airliner.gearGroup) {
+            airliner.gearGroup.visible = arrT > 0.12;
+          }
+        } else {
+          if (airliner.gearGroup) {
+            airliner.gearGroup.visible = false;
+          }
+          if (curActive && curProgress < 0.12) targetPitch -= 0.08;
+          else if (curProgress > 0.88) targetPitch += 0.07;
+        }
+
         vehicleRoll = THREE.MathUtils.damp(vehicleRoll, targetRoll, 4.5, dt);
         vehiclePitch = THREE.MathUtils.damp(vehiclePitch, targetPitch, 4.5, dt);
 
-        airliner.root.position.set(
-          2.2 + Math.sin(elapsed * 0.55) * 0.45,
-          1.4 + Math.cos(elapsed * 0.9) * 0.25,
-          0.4
-        );
-        airliner.root.rotation.set(vehiclePitch, -0.56, vehicleRoll);
+        airliner.root.position.set(planeX, planeY, 0.4);
+        airliner.root.rotation.set(vehiclePitch, planeYaw, vehicleRoll);
+
+        const exhaustScale = isDeparting ? 0.9 + depT * 0.65 : isArriving ? 0.6 : 1.0;
+        airliner.exhausts?.forEach((ex) => {
+          ex.scale.set(exhaustScale, exhaustScale, exhaustScale);
+        });
 
         const pulse = Math.sin(elapsed * 6.0) > 0.65 ? 1.45 : 0.55;
         airliner.strobes.forEach((s) => s.scale.setScalar(pulse));
       }
 
-      if (isTrain && trainCorridor.sleepers && trainCorridor.sleeperZ && trainCorridor.poles && trainCorridor.poleZ && trainCorridor.trees && trainCorridor.treeData) {
+      if (
+        isTrain &&
+        trainCorridor.sleepers &&
+        trainCorridor.sleeperZ &&
+        trainCorridor.poles &&
+        trainCorridor.poleZ &&
+        trainCorridor.trees &&
+        trainCorridor.treeData
+      ) {
         const len = trainCorridor.trackLength;
         for (let i = 0; i < trainCorridor.sleeperZ.length; i++) {
           trainCorridor.sleeperZ[i] -= dt * worldSpeed;
@@ -552,14 +798,36 @@ export const Sky3D: React.FC<Sky3DProps> = ({
         }
         trainCorridor.trees.instanceMatrix.needsUpdate = true;
 
-        train.root.position.set(0, 0.05 + Math.sin(elapsed * 11) * 0.012, 0.5);
-        train.root.rotation.set(0, 0, Math.sin(elapsed * 2.2) * 0.01);
+        if (isDeparting) {
+          trainStation.root.visible = true;
+          stationZ -= dt * worldSpeed * 0.92;
+          trainStation.root.position.set(0, 0, stationZ);
+        } else if (isArriving) {
+          trainStation.root.visible = true;
+          stationZ = THREE.MathUtils.lerp(42, 0, smoothstep(0.05, 0.96, arrT));
+          trainStation.root.position.set(0, 0, stationZ);
+        } else {
+          trainStation.root.visible = false;
+        }
+
+        const rumble = isDeparting ? depT : isArriving ? 1 - arrT : 1;
+        train.root.position.set(0, 0.05 + Math.sin(elapsed * 11) * 0.012 * rumble, 0.5);
+        train.root.rotation.set(0, 0, Math.sin(elapsed * 2.2) * 0.01 * rumble);
         train.wheels.forEach((w) => {
           w.rotation.x += dt * worldSpeed * 0.85;
         });
       }
 
-      if (isBus && busCorridor.dashes && busCorridor.dashZ && busCorridor.poles && busCorridor.lamps && busCorridor.lampZ && busCorridor.trees && busCorridor.treeData) {
+      if (
+        isBus &&
+        busCorridor.dashes &&
+        busCorridor.dashZ &&
+        busCorridor.poles &&
+        busCorridor.lamps &&
+        busCorridor.lampZ &&
+        busCorridor.trees &&
+        busCorridor.treeData
+      ) {
         const len = busCorridor.trackLength;
         for (let i = 0; i < busCorridor.dashZ.length; i++) {
           busCorridor.dashZ[i] -= dt * worldSpeed;
@@ -606,8 +874,29 @@ export const Sky3D: React.FC<Sky3DProps> = ({
         }
         busCorridor.trees.instanceMatrix.needsUpdate = true;
 
-        bus.root.position.set(1.15, Math.abs(Math.sin(elapsed * 8)) * 0.015, 0.8);
-        bus.root.rotation.set(0, 0, 0);
+        let busX = 1.15;
+        let busSteerYaw = 0;
+        if (isDeparting) {
+          busTerminal.root.visible = true;
+          busBayZ -= dt * worldSpeed * 0.9;
+          busTerminal.root.position.set(0, 0, busBayZ);
+          const pullOut = smoothstep(0.18, 0.72, depT);
+          busX = THREE.MathUtils.lerp(1.95, 1.15, pullOut);
+          busSteerYaw = Math.sin(pullOut * Math.PI) * 0.14;
+        } else if (isArriving) {
+          busTerminal.root.visible = true;
+          busBayZ = THREE.MathUtils.lerp(38, 0, smoothstep(0.05, 0.96, arrT));
+          busTerminal.root.position.set(0, 0, busBayZ);
+          const pullIn = smoothstep(0.5, 0.95, arrT);
+          busX = THREE.MathUtils.lerp(1.15, 1.95, pullIn);
+          busSteerYaw = -Math.sin(pullIn * Math.PI) * 0.14;
+        } else {
+          busTerminal.root.visible = false;
+        }
+
+        const roadBounce = isDeparting ? depT : isArriving ? 1 - arrT : 1;
+        bus.root.position.set(busX, Math.abs(Math.sin(elapsed * 8)) * 0.015 * roadBounce, 0.8);
+        bus.root.rotation.set(0, busSteerYaw, 0);
         bus.wheels.forEach((w) => {
           w.rotation.x += dt * worldSpeed * 0.75;
         });
@@ -626,14 +915,14 @@ export const Sky3D: React.FC<Sky3DProps> = ({
       puffMat.opacity = isCloudy || isRain ? 0.8 : isFlight ? 0.72 : 0.48;
 
       let puffIdx = 0;
-      for (let ci = 0; ci < cloudClusterCount; ci++) {
+      for (let ci = 0; ci < activeCloudClusters; ci++) {
         const cl = cloudData[ci];
         cl.z -= dt * (worldSpeed * (isFlight ? 0.45 : 0.16) + cl.speed * 1.5);
         if (cl.z < -96) {
           cl.z = 16;
           cl.x = (Math.random() - 0.5) * 60;
         }
-        const yBase = isFlight ? -2.4 : 8.5;
+        const yBase = isFlight ? (isDeparting && depT < 0.7 ? 2.4 : -2.4) : 8.5;
         for (let pi = 0; pi < puffsPerCluster; pi++) {
           const p = cl.puffs[pi];
           _dummy.position.set(cl.x + p.ox, cl.y + yBase + p.oy, cl.z + p.oz);
@@ -646,9 +935,9 @@ export const Sky3D: React.FC<Sky3DProps> = ({
       cloudsMesh.instanceMatrix.needsUpdate = true;
 
       streakMat.opacity = curActive && !curPaused ? 0.3 : 0.14;
-      for (let i = 0; i < streakCount; i++) {
+      for (let i = 0; i < activeStreaks; i++) {
         const s = streakData[i];
-        s.z -= dt * s.speed * (curActive ? 1.4 : 0.75) * (reduceMotion ? 0 : 1);
+        s.z -= dt * s.speed * (curActive || isDeparting ? 1.35 : 0.65) * (reduceMotion ? 0 : 1);
         if (s.z < -64) {
           s.z = 14;
           s.x = (Math.random() - 0.5) * 24;
@@ -664,7 +953,7 @@ export const Sky3D: React.FC<Sky3DProps> = ({
 
       rainMesh.visible = isRain;
       if (isRain) {
-        for (let i = 0; i < rainCount; i++) {
+        for (let i = 0; i < activeRain; i++) {
           const r = rainData[i];
           r.y -= dt * r.speed;
           r.x -= dt * 3.5;
@@ -681,12 +970,31 @@ export const Sky3D: React.FC<Sky3DProps> = ({
         rainMesh.instanceMatrix.needsUpdate = true;
       }
 
-      const targetCamX = (isFlight ? -0.9 : -3.4) + pointerX * 0.65;
-      const targetCamY = (isFlight ? 2.55 : isTrain ? 2.15 : 2.05) - pointerY * 0.35;
-      const targetCamZ = isFlight ? 10.2 : 8.8;
-      const targetLookX = isFlight ? 0.75 : 0.55;
-      const targetLookY = isFlight ? 1.1 : 0.75;
-      const targetFov = curActive && !curPaused ? 54 : 49;
+      // Portrait / narrow mobile camera compensation so full wings/carriages/signs fit cleanly
+      const portraitPullback = viewAspect < 0.85 ? THREE.MathUtils.clamp((0.85 - viewAspect) * 6.5, 0, 3.6) : 0;
+      const portraitFovBoost = viewAspect < 0.85 ? 6 : 0;
+
+      let targetCamX = (isFlight ? -0.9 : -3.4) + pointerX * 0.65;
+      let targetCamY = (isFlight ? 2.55 : isTrain ? 2.15 : 2.05) - pointerY * 0.35;
+      let targetCamZ = (isFlight ? 10.2 : 8.8) + portraitPullback;
+      let targetLookX = isFlight ? 0.55 : 0.45;
+      let targetLookY = isFlight ? 1.1 : 0.75;
+      let targetFov = (curActive && !curPaused ? 53 : 49) + portraitFovBoost;
+
+      if (isFlight && (isDeparting || isArriving)) {
+        targetCamX = -3.6 - portraitPullback * 0.4;
+        targetCamY = 2.35;
+        targetCamZ = 10.4 + portraitPullback;
+        targetLookX = -0.35;
+        targetLookY = isDeparting ? THREE.MathUtils.lerp(0.85, 1.45, depT) : THREE.MathUtils.lerp(1.4, 0.85, arrT);
+        targetFov = (isDeparting ? 50 + depT * 5 : 53 - arrT * 4) + portraitFovBoost;
+      } else if ((isTrain || isBus) && (isDeparting || isArriving)) {
+        targetCamX = -4.2 - portraitPullback * 0.35;
+        targetCamY = 2.35;
+        targetCamZ = 9.8 + portraitPullback;
+        targetLookX = 0.65;
+        targetLookY = 0.95;
+      }
 
       camX = THREE.MathUtils.damp(camX, targetCamX, 3.6, dt);
       camY = THREE.MathUtils.damp(camY, targetCamY, 3.6, dt);
@@ -700,15 +1008,22 @@ export const Sky3D: React.FC<Sky3DProps> = ({
         camera.fov = camFov;
         camera.updateProjectionMatrix();
       }
-      camera.lookAt(lookX, lookY, -5);
+      camera.lookAt(lookX, lookY, -3.5);
 
       renderer.render(scene, camera);
+      scheduleNext();
+    };
 
-      if (!reduceMotion) {
-        if (isSoftwareGl) afterDraw(tick);
-        else frameId = requestAnimationFrame(tick);
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        cancelAnimationFrame(frameId);
+        clearTimeout(frameId);
+      } else if (!disposed && !reduceMotion) {
+        lastTime = performance.now();
+        scheduleNext();
       }
     };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     if (reduceMotion) {
       tick();
@@ -720,10 +1035,15 @@ export const Sky3D: React.FC<Sky3DProps> = ({
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+
+      [airportRunway.signboard.texture, trainStation.signboard.texture, busTerminal.signboard.texture].forEach((t) =>
+        t.dispose()
+      );
 
       scene.traverse((obj) => {
         if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh || obj instanceof THREE.Points) {

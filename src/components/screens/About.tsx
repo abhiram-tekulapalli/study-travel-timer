@@ -59,17 +59,17 @@ export const About: React.FC<AboutProps> = ({ onBack }) => {
         transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
         className="mx-auto max-w-2xl"
       >
-        <div className="mb-10 flex items-center justify-between">
+        <div className="mb-8 flex items-center justify-between sm:mb-10">
           <button
             type="button"
             onClick={onBack}
-            className="cockpit-surface rounded-xl p-2.5 text-white transition-colors hover:bg-white/10 active:scale-95"
+            className="cockpit-surface flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-white transition-colors hover:bg-white/10 active:scale-95"
             aria-label="Back to booking"
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
           <h1 className="font-display text-2xl font-bold text-white sm:text-3xl">About StudyTravel</h1>
-          <div className="w-10" />
+          <div className="w-11" />
         </div>
 
         <div className="cockpit-surface mb-8 rounded-3xl p-6 sm:p-8">
@@ -119,7 +119,7 @@ export const About: React.FC<AboutProps> = ({ onBack }) => {
                     href={link.url}
                     target={link.label !== 'Email' ? '_blank' : undefined}
                     rel={link.label !== 'Email' ? 'noopener noreferrer' : undefined}
-                    className={`rounded-xl border border-white/10 bg-white/5 p-3 text-slate-300 transition-colors hover:bg-white/10 ${link.color}`}
+                    className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-300 transition-colors hover:bg-white/10 ${link.color}`}
                     title={link.label}
                   >
                     <IconComponent className="h-5 w-5" />
@@ -144,7 +144,7 @@ export const About: React.FC<AboutProps> = ({ onBack }) => {
           <button
             type="button"
             onClick={onBack}
-            className="inline-block rounded-xl bg-blue-600 px-8 py-3.5 font-semibold text-white shadow-[0_12px_28px_-8px_rgba(37,99,235,0.75)] transition-colors hover:bg-blue-500 active:scale-[0.985]"
+            className="inline-flex min-h-[48px] items-center justify-center rounded-xl bg-blue-600 px-8 py-3.5 font-semibold text-white shadow-[0_12px_28px_-8px_rgba(37,99,235,0.75)] transition-colors hover:bg-blue-500 active:scale-[0.985]"
           >
             Start Your Journey
           </button>

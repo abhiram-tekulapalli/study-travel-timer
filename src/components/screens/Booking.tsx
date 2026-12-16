@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { SessionState, TravelMode } from '../../types';
 import { FLIGHT_CITIES, TRAIN_CITIES, BUS_ROUTES, DURATIONS } from '../../constants/data';
-import { Plane, Train, Bus, ArrowRightLeft, Info, Sun, Cloud, CloudRain } from 'lucide-react';
+import { Plane, Train, Bus, ArrowRightLeft, Info, Sun, Cloud, CloudRain, BarChart3 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
 interface BookingProps {
@@ -11,6 +11,9 @@ interface BookingProps {
   onWeatherChange?: (weather: 'clear' | 'rain' | 'cloudy') => void;
   onModeChange?: (mode: TravelMode) => void;
   onAbout?: () => void;
+  onAnalytics?: () => void;
+  defaultPassenger?: string;
+  sessionsCount?: number;
 }
 
 const WEATHER_ORDER: Array<'clear' | 'cloudy' | 'rain'> = ['clear', 'cloudy', 'rain'];
@@ -21,6 +24,9 @@ export const Booking: React.FC<BookingProps> = ({
   onWeatherChange,
   onModeChange,
   onAbout,
+  onAnalytics,
+  defaultPassenger,
+  sessionsCount = 0,
 }) => {
   const [mode, setMode] = useState<TravelMode>('flight');
   const [from, setFrom] = useState('DEL');
@@ -28,7 +34,7 @@ export const Booking: React.FC<BookingProps> = ({
   const [durationMode, setDurationMode] = useState<'route' | 'custom'>('route');
   const [customHr, setCustomHr] = useState(1);
   const [customMin, setCustomMin] = useState(30);
-  const [passenger, setPassenger] = useState('Student');
+  const [passenger, setPassenger] = useState(defaultPassenger || 'Student');
   const [subject, setSubject] = useState('');
   const [strictMode, setStrictMode] = useState(true);
   const [pomoEnabled, setPomoEnabled] = useState(false);
@@ -144,9 +150,9 @@ export const Booking: React.FC<BookingProps> = ({
       initial={{ opacity: 0, y: 16 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-      className="mx-auto w-full max-w-lg px-3 py-4 sm:px-4 sm:py-8"
+      className="mx-auto w-full max-w-lg px-2 py-2 sm:px-4 sm:py-8"
     >
-      <div className="mb-5 flex items-center justify-between sm:mb-7">
+      <div className="mb-4 flex items-center justify-between sm:mb-7">
         <div>
           <h1 className="font-display flex items-center gap-2.5 text-2xl font-bold tracking-tight text-white">
             <Plane className="h-6 w-6 text-blue-400" />
@@ -156,7 +162,7 @@ export const Booking: React.FC<BookingProps> = ({
             <button
               type="button"
               onClick={cycleWeather}
-              className="inline-flex items-center gap-1.5 font-medium capitalize transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded font-medium capitalize transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
               title="Switch 3D atmosphere weather"
             >
               <WeatherIcon size={14} className="text-sky-300" />
@@ -164,18 +170,34 @@ export const Booking: React.FC<BookingProps> = ({
             </button>
           </div>
         </div>
-        <button
-          onClick={onAbout}
-          className="rounded-lg border border-white/15 bg-[#0f172a]/80 p-2.5 text-slate-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
-          title="About StudyTravel"
-        >
-          <Info size={18} />
-        </button>
+        <div className="flex items-center gap-2">
+          {onAnalytics && (
+            <button
+              type="button"
+              onClick={onAnalytics}
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-[#0f172a]/80 px-2.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+              title="Pilot License & Analytics"
+              aria-label="Pilot License and Analytics"
+            >
+              <BarChart3 size={17} className="text-blue-400" />
+              {sessionsCount > 0 && <span className="hidden font-mono tabular-nums sm:inline">{sessionsCount}</span>}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onAbout}
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-white/15 bg-[#0f172a]/80 text-slate-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+            title="About StudyTravel"
+            aria-label="About StudyTravel"
+          >
+            <Info size={18} />
+          </button>
+        </div>
       </div>
 
-      <div className="cockpit-surface rounded-2xl p-5 sm:p-6 [padding-bottom:calc(1.25rem+env(safe-area-inset-bottom))]">
+      <div className="cockpit-surface rounded-2xl p-4 sm:p-6 [padding-bottom:calc(1.25rem+env(safe-area-inset-bottom))]">
         {/* Animated Segmented Mode Selector */}
-        <div className="cockpit-inset mb-6 grid grid-cols-3 gap-1.5 rounded-xl p-1.5">
+        <div className="cockpit-inset mb-5 grid grid-cols-3 gap-1.5 rounded-xl p-1.5 sm:mb-6">
           {(['flight', 'train', 'bus'] as TravelMode[]).map((m) => {
             const active = mode === m;
             return (
@@ -184,7 +206,7 @@ export const Booking: React.FC<BookingProps> = ({
                 type="button"
                 onClick={() => handleModeSwitch(m)}
                 className={cn(
-                  'relative flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-semibold capitalize transition-colors whitespace-nowrap shrink-0',
+                  'relative flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg py-2 text-sm font-semibold capitalize transition-colors',
                   active ? 'text-white' : 'text-slate-400 hover:text-slate-200'
                 )}
               >
@@ -205,13 +227,13 @@ export const Booking: React.FC<BookingProps> = ({
         </div>
 
         <div className="space-y-4">
-          <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2 sm:gap-3">
+          <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-1.5 sm:gap-3">
             <div className="min-w-0">
               <label className="mb-1.5 block text-xs font-medium text-slate-400">Origin</label>
               <select
                 value={from}
                 onChange={(e) => setFrom(e.target.value)}
-                className="w-full rounded-lg border border-white/10 bg-[#080e1a] p-3 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+                className="min-h-[44px] w-full truncate rounded-lg border border-white/10 bg-[#080e1a] p-2.5 text-base text-slate-100 focus:border-blue-500 focus:outline-none sm:p-3 sm:text-sm"
               >
                 {cities.map((city) => (
                   <option key={city.code} value={city.code}>
@@ -230,8 +252,9 @@ export const Booking: React.FC<BookingProps> = ({
                 setFrom(nextFrom);
                 setTo(nextTo);
               }}
-              className="mb-0.5 rounded-lg border border-white/10 bg-[#080e1a] p-3 text-slate-400 transition-colors hover:border-white/20 hover:text-white"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-white/10 bg-[#080e1a] text-slate-400 transition-colors hover:border-white/20 hover:text-white"
               title="Swap origin and destination"
+              aria-label="Swap origin and destination"
             >
               <ArrowRightLeft size={16} />
             </motion.button>
@@ -240,7 +263,7 @@ export const Booking: React.FC<BookingProps> = ({
               <select
                 value={to}
                 onChange={(e) => setTo(e.target.value)}
-                className="w-full rounded-lg border border-white/10 bg-[#080e1a] p-3 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+                className="min-h-[44px] w-full truncate rounded-lg border border-white/10 bg-[#080e1a] p-2.5 text-base text-slate-100 focus:border-blue-500 focus:outline-none sm:p-3 sm:text-sm"
               >
                 {cities
                   .filter((city) => city.code !== from)
@@ -254,25 +277,25 @@ export const Booking: React.FC<BookingProps> = ({
           </div>
 
           <div className="border-t border-white/10 pt-4">
-            <label className="mb-3 block text-xs font-medium text-slate-400">Focus Duration</label>
-            <div className="space-y-2.5">
-              <label className="flex cursor-pointer items-center gap-3">
+            <label className="mb-2.5 block text-xs font-medium text-slate-400">Focus Duration</label>
+            <div className="space-y-1.5">
+              <label className="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-lg px-1">
                 <input
                   type="radio"
                   checked={durationMode === 'route'}
                   onChange={() => setDurationMode('route')}
-                  className="accent-blue-500"
+                  className="h-4 w-4 accent-blue-500"
                 />
                 <span className="text-sm text-slate-200">
                   Route estimate: <span className="font-mono tabular-nums text-blue-300">{estHr}h {estM}m</span>
                 </span>
               </label>
-              <label className="flex cursor-pointer items-center gap-3">
+              <label className="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-lg px-1">
                 <input
                   type="radio"
                   checked={durationMode === 'custom'}
                   onChange={() => setDurationMode('custom')}
-                  className="accent-blue-500"
+                  className="h-4 w-4 accent-blue-500"
                 />
                 <span className="text-sm text-slate-200">Custom focus duration</span>
               </label>
@@ -287,7 +310,7 @@ export const Booking: React.FC<BookingProps> = ({
                     min={0}
                     value={customHr}
                     onChange={(e) => setCustomHr(Math.max(0, parseInt(e.target.value, 10) || 0))}
-                    className="w-16 rounded-lg border border-white/10 bg-[#080e1a] p-2 text-center font-mono tabular-nums text-white focus:border-blue-500 focus:outline-none"
+                    className="min-h-[44px] w-16 rounded-lg border border-white/10 bg-[#080e1a] p-2 text-center font-mono text-base tabular-nums text-white focus:border-blue-500 focus:outline-none sm:text-sm"
                   />
                   <span>hr</span>
                   <input
@@ -296,7 +319,7 @@ export const Booking: React.FC<BookingProps> = ({
                     max={59}
                     value={customMin}
                     onChange={(e) => setCustomMin(Math.max(0, Math.min(59, parseInt(e.target.value, 10) || 0)))}
-                    className="w-16 rounded-lg border border-white/10 bg-[#080e1a] p-2 text-center font-mono tabular-nums text-white focus:border-blue-500 focus:outline-none"
+                    className="min-h-[44px] w-16 rounded-lg border border-white/10 bg-[#080e1a] p-2 text-center font-mono text-base tabular-nums text-white focus:border-blue-500 focus:outline-none sm:text-sm"
                   />
                   <span>min</span>
                 </motion.div>
@@ -304,14 +327,14 @@ export const Booking: React.FC<BookingProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 border-t border-white/10 pt-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 border-t border-white/10 pt-4 sm:grid-cols-2 sm:gap-4">
             <div>
               <label className="mb-1.5 block text-xs font-medium text-slate-400">Passenger</label>
               <input
                 type="text"
                 value={passenger}
                 onChange={(e) => setPassenger(e.target.value)}
-                className="w-full rounded-lg border border-white/10 bg-[#080e1a] p-3 text-sm text-slate-100 transition-colors focus:border-blue-500 focus:outline-none"
+                className="min-h-[44px] w-full rounded-lg border border-white/10 bg-[#080e1a] px-3 py-2.5 text-base text-slate-100 transition-colors focus:border-blue-500 focus:outline-none sm:text-sm"
               />
             </div>
             <div>
@@ -324,12 +347,12 @@ export const Booking: React.FC<BookingProps> = ({
                   setSubject(e.target.value);
                   if (errorMsg) setErrorMsg(null);
                 }}
-                className="w-full rounded-lg border border-white/10 bg-[#080e1a] p-3 text-sm text-slate-100 transition-colors focus:border-blue-500 focus:outline-none"
+                className="min-h-[44px] w-full rounded-lg border border-white/10 bg-[#080e1a] px-3 py-2.5 text-base text-slate-100 transition-colors focus:border-blue-500 focus:outline-none sm:text-sm"
               />
             </div>
           </div>
 
-          <div className="pt-2">
+          <div className="pt-1">
             <label className="mb-2 block text-xs font-medium text-slate-400">Session Goals (Optional)</label>
             <div className="space-y-2">
               {goalInputs.map((goal, idx) => (
@@ -339,14 +362,14 @@ export const Booking: React.FC<BookingProps> = ({
                   value={goal}
                   onChange={(e) => updateGoal(idx, e.target.value)}
                   placeholder={`Goal ${idx + 1}`}
-                  className="w-full rounded-lg border border-white/10 bg-[#080e1a] p-3 text-sm text-slate-100 transition-colors focus:border-blue-500 focus:outline-none"
+                  className="min-h-[44px] w-full rounded-lg border border-white/10 bg-[#080e1a] px-3 py-2.5 text-base text-slate-100 transition-colors focus:border-blue-500 focus:outline-none sm:text-sm"
                 />
               ))}
             </div>
           </div>
 
-          <div className="space-y-3 border-t border-white/10 pt-4">
-            <label className="flex cursor-pointer items-center justify-between">
+          <div className="space-y-2 border-t border-white/10 pt-3">
+            <label className="flex min-h-[48px] cursor-pointer items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-semibold text-slate-100">Strict Mode</p>
                 <p className="text-xs text-slate-400">Logs a distraction when switching tabs</p>
@@ -355,10 +378,10 @@ export const Booking: React.FC<BookingProps> = ({
                 type="checkbox"
                 checked={strictMode}
                 onChange={(e) => setStrictMode(e.target.checked)}
-                className="h-5 w-9 accent-blue-500"
+                className="h-5 w-9 shrink-0 accent-blue-500"
               />
             </label>
-            <label className="flex cursor-pointer items-center justify-between">
+            <label className="flex min-h-[48px] cursor-pointer items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-semibold text-slate-100">Pomodoro Breaks</p>
                 <p className="text-xs text-slate-400">Automatic mid-session rests</p>
@@ -367,7 +390,7 @@ export const Booking: React.FC<BookingProps> = ({
                 type="checkbox"
                 checked={pomoEnabled}
                 onChange={(e) => setPomoEnabled(e.target.checked)}
-                className="h-5 w-9 accent-blue-500"
+                className="h-5 w-9 shrink-0 accent-blue-500"
               />
             </label>
           </div>
@@ -385,10 +408,10 @@ export const Booking: React.FC<BookingProps> = ({
           whileTap={{ scale: 0.985 }}
           transition={{ duration: 0.16 }}
           onClick={handleBook}
-          className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 py-3.5 text-base font-bold text-white shadow-[0_12px_28px_-8px_rgba(37,99,235,0.75)] transition-colors hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+          className="mt-5 flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-blue-600 py-3.5 text-base font-bold text-white shadow-[0_12px_28px_-8px_rgba(37,99,235,0.75)] transition-colors hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
         >
-          Confirm Route &amp; Get Boarding Pass
-          <Plane size={18} />
+          <span>Confirm Route &amp; Get Boarding Pass</span>
+          {mode === 'train' ? <Train size={18} /> : mode === 'bus' ? <Bus size={18} /> : <Plane size={18} />}
         </motion.button>
       </div>
     </motion.div>

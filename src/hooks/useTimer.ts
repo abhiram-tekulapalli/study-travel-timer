@@ -3,7 +3,10 @@ import { JourneyRecord, SessionState } from '../types';
 import { audioService } from '../services/audioService';
 import { NotificationService } from '../services/notificationService';
 
-export function useTimer(initialState: SessionState | null, onFinish: (record: JourneyRecord) => void) {
+export function useTimer(
+  initialState: SessionState | null,
+  onFinish: (record: JourneyRecord, isManual: boolean) => void
+) {
   const [session, setSession] = useState<SessionState | null>(initialState);
   const [timeLeft, setTimeLeft] = useState(initialState?.totalTimeMs ?? 0);
   const [distractions, setDistractions] = useState(0);
@@ -17,9 +20,6 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
   const finishedNotifiedRef = useRef(false);
   const lastUiSyncRef = useRef(0);
 
-  // The rAF loop and stop() read live values through refs. Putting them in
-  // dependency arrays instead would recreate stop() on every tick, which tears
-  // down and rebuilds the rAF effect (and restarts audio) once per frame.
   const sessionRef = useRef<SessionState | null>(initialState);
   const timeLeftRef = useRef(initialState?.totalTimeMs ?? 0);
   const distractionsRef = useRef(0);
@@ -41,10 +41,12 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
 
   useEffect(() => {
     setSession(initialState);
-    setTimeLeft(initialState?.totalTimeMs ?? 0);
+    if (!initialState?.isActive) {
+      setTimeLeft(initialState?.totalTimeMs ?? 0);
+      setPct(0);
+    }
     setDistractions(0);
     setIsPaused(false);
-    setPct(0);
     halfwayNotifiedRef.current = false;
     finishedNotifiedRef.current = false;
     breaksRef.current = 0;
@@ -53,8 +55,8 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
   }, [initialState]);
 
   const stop = useCallback((isManual = false) => {
-    const session = sessionRef.current;
-    if (!session) return;
+    const current = sessionRef.current;
+    if (!current) return;
 
     if (rAFRef.current !== null) {
       cancelAnimationFrame(rAFRef.current);
@@ -64,43 +66,46 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
     audioService.stopAll();
 
     if (!isManual && !finishedNotifiedRef.current) {
-      NotificationService.notifyArrival(session.from, session.to);
+      NotificationService.notifyArrival(current.from, current.to);
       finishedNotifiedRef.current = true;
     }
 
-    const distractions = distractionsRef.current;
-    const timeLeft = timeLeftRef.current;
-    const actualDurMs = isManual ? Math.max(0, session.totalTimeMs - timeLeft) : session.totalTimeMs;
-    const scoreRaw = 100 - distractions * 10 - session.manualPauses * 5;
+    const currentDistractions = distractionsRef.current;
+    const currentLeft = timeLeftRef.current;
+    const actualDurMs = isManual
+      ? current.isActive
+        ? Math.max(0, current.totalTimeMs - currentLeft)
+        : 0
+      : current.totalTimeMs;
+    const scoreRaw = 100 - currentDistractions * 10 - current.manualPauses * 5;
     const focusScore = Math.max(0, Math.min(100, scoreRaw));
 
     const record: JourneyRecord = {
-      id: session.vehicleId,
+      id: current.vehicleId,
       date: new Date().toLocaleDateString(),
-      mode: session.mode,
-      from: session.from,
-      to: session.to,
-      subject: session.subject,
+      mode: current.mode,
+      from: current.from,
+      to: current.to,
+      subject: current.subject,
       duration: actualDurMs,
-      goals: session.goals.length,
-      goalsMet: session.goalsMet,
+      goals: current.goals.length,
+      goalsMet: current.goalsMet,
       breaks: breaksRef.current,
-      distractions,
-      pauses: session.manualPauses,
+      distractions: currentDistractions,
+      pauses: current.manualPauses,
       score: focusScore,
       timestamp: Date.now(),
-      notes: (window as any).__LAST_NOTES || '',
-      weather: (window as any).__LAST_WEATHER || 'clear'
+      notes: (window as unknown as { __LAST_NOTES?: string }).__LAST_NOTES || '',
+      weather: (window as unknown as { __LAST_WEATHER?: string }).__LAST_WEATHER || 'clear',
     };
 
-    onFinishRef.current(record);
+    onFinishRef.current(record, isManual);
   }, []);
 
   useEffect(() => {
     if (!session || !session.isActive || isPaused) return;
 
     audioService.playAmbient(session.mode);
-    const procPromise = audioService.startProceduralEngine(session.mode);
 
     const loop = () => {
       const now = Date.now();
@@ -123,7 +128,7 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
           session.nextBreakTime = session.breakUntil + session.pomoFocus * 60000;
           NotificationService.notify('Break time', {
             body: 'Step away for a few minutes, then resume your focus block.',
-            tag: 'pomo-break'
+            tag: 'pomo-break',
           });
           audioService.stopAll();
         } else if (session.breakUntil !== null && now >= session.breakUntil) {
@@ -153,7 +158,6 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
       if (rAFRef.current !== null) {
         cancelAnimationFrame(rAFRef.current);
       }
-      procPromise.then((proc) => proc?.stop()).catch(() => undefined);
       audioService.stopAll();
     };
   }, [isPaused, session, stop]);
@@ -172,7 +176,7 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
           isPaused: false,
           endTime: prev.endTime + diff,
           nextBreakTime: prev.nextBreakTime === null ? null : prev.nextBreakTime + diff,
-          breakUntil: prev.breakUntil === null ? null : prev.breakUntil + diff
+          breakUntil: prev.breakUntil === null ? null : prev.breakUntil + diff,
         };
       });
       setIsPaused(false);
@@ -187,7 +191,7 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
       return {
         ...prev,
         isPaused: true,
-        manualPauses: prev.manualPauses + 1
+        manualPauses: prev.manualPauses + 1,
       };
     });
     audioService.stopAll();
@@ -206,6 +210,6 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
     breaks,
     addDistraction,
     setSession,
-    stop
+    stop,
   };
 }

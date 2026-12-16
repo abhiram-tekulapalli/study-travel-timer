@@ -4,7 +4,16 @@ import { Sky } from './components/Sky';
 import { Sky3D } from './components/Sky3D';
 import { Booking } from './components/screens/Booking';
 import { About } from './components/screens/About';
-import { JourneyRecord, Profile, SessionState, TravelMode } from './types';
+import { JourneyPhase, JourneyRecord, Profile, SessionState, TravelMode } from './types';
+import { audioService } from './services/audioService';
+import {
+  applyCompletedJourney,
+  loadStoredHistory,
+  loadStoredProfile,
+  resolvePlaceName,
+  saveStoredHistory,
+  saveStoredProfile,
+} from './services/storageService';
 
 const PassScreen = lazy(async () => import('./components/screens/PassScreen').then((m) => ({ default: m.PassScreen })));
 const Journey = lazy(async () => import('./components/screens/Journey').then((m) => ({ default: m.Journey })));
@@ -23,30 +32,24 @@ export default function App() {
   const [previewMode, setPreviewMode] = useState<TravelMode>('flight');
   const [session, setSession] = useState<SessionState | null>(null);
   const [lastRecord, setLastRecord] = useState<JourneyRecord | null>(null);
+  const [journeyPhase, setJourneyPhase] = useState<JourneyPhase>('idle');
   const [journeyProgress, setJourneyProgress] = useState(0);
   const [journeyPaused, setJourneyPaused] = useState(false);
-  const [profile, setProfile] = useState<Profile>({
-    xp: 0,
-    streak: 0,
-    lastLogin: new Date().toISOString(),
-    totalMs: 0,
-    distractions: 0,
-    sessions: 0,
-    username: 'Pilot',
-  });
-  const [history, setHistory] = useState<JourneyRecord[]>([]);
+
+  const [profile, setProfile] = useState<Profile>(() => loadStoredProfile());
+  const [history, setHistory] = useState<JourneyRecord[]>(() => loadStoredHistory());
   const [weather, setWeather] = useState<'clear' | 'rain' | 'cloudy'>('clear');
 
   useEffect(() => {
     const moods: Array<'clear' | 'cloudy' | 'rain'> = ['clear', 'clear', 'cloudy', 'rain'];
     const nextWeather = moods[Math.floor(Math.random() * moods.length)];
     setWeather(nextWeather);
-    (window as any).__LAST_WEATHER = nextWeather;
+    (window as unknown as { __LAST_WEATHER?: string }).__LAST_WEATHER = nextWeather;
   }, []);
 
   const handleWeatherChange = useCallback((next: 'clear' | 'cloudy' | 'rain') => {
     setWeather(next);
-    (window as any).__LAST_WEATHER = next;
+    (window as unknown as { __LAST_WEATHER?: string }).__LAST_WEATHER = next;
   }, []);
 
   const handleBook = (sessionState: SessionState) => {
@@ -54,10 +57,30 @@ export default function App() {
     setPreviewMode(sessionState.mode);
     setJourneyProgress(0);
     setJourneyPaused(false);
+    setJourneyPhase('idle');
     setScreen('pass');
   };
 
   const handleBoard = () => {
+    if (!session) return;
+    audioService.unlock();
+    audioService.playDepartureCue(session.mode);
+
+    setSession((prev) => {
+      if (!prev) return null;
+      return {
+        ...prev,
+        isActive: false,
+        isPaused: false,
+      };
+    });
+    setJourneyProgress(0);
+    setJourneyPaused(false);
+    setJourneyPhase('departing');
+    setScreen('journey');
+  };
+
+  const handleStartCruise = useCallback(() => {
     setSession((prev) => {
       if (!prev) return null;
       const now = Date.now();
@@ -68,34 +91,43 @@ export default function App() {
         endTime: now + prev.totalTimeMs,
       };
     });
-    setJourneyProgress(0);
-    setJourneyPaused(false);
-    setScreen('journey');
-  };
+    setJourneyPhase('cruising');
+  }, []);
+
+  const handleArrivalStart = useCallback(() => {
+    setJourneyPhase('arriving');
+    if (session) {
+      audioService.playArrivalCue(session.mode);
+    }
+  }, [session]);
 
   const handleFinish = (record: JourneyRecord) => {
     setLastRecord(record);
 
-    setProfile((prev) => ({
-      ...prev,
-      xp: prev.xp + Math.round(record.duration / 60000),
-      totalMs: prev.totalMs + record.duration,
-      sessions: prev.sessions + 1,
-      distractions: prev.distractions + record.distractions,
-      streak: 1,
-      lastLogin: new Date().toISOString(),
-    }));
+    setProfile((prev) => {
+      const updated = applyCompletedJourney(prev, record, session?.passenger);
+      saveStoredProfile(updated);
+      return updated;
+    });
 
-    setHistory((prev) => [record, ...prev]);
+    setHistory((prev) => {
+      const next = [record, ...prev].slice(0, 100);
+      saveStoredHistory(next);
+      return next;
+    });
+
     setSession((prev) => (prev ? { ...prev, isActive: false, isPaused: false } : null));
     setJourneyPaused(false);
+    setJourneyPhase('idle');
     setScreen('landing');
   };
 
   const handleExitToBooking = () => {
+    audioService.stopAll();
     setSession(null);
     setJourneyProgress(0);
     setJourneyPaused(false);
+    setJourneyPhase('idle');
     setScreen('booking');
   };
 
@@ -104,6 +136,10 @@ export default function App() {
   }, [screen]);
 
   const activeMode = session?.mode ?? previewMode;
+  const fromCode = session?.from ?? (activeMode === 'flight' ? 'DEL' : activeMode === 'train' ? 'NDLS' : 'Hyderabad');
+  const toCode = session?.to ?? (activeMode === 'flight' ? 'BOM' : activeMode === 'train' ? 'CSTM' : 'Vijayawada');
+  const fromName = resolvePlaceName(activeMode, fromCode);
+  const toName = resolvePlaceName(activeMode, toCode);
 
   return (
     <div className="relative min-h-[100dvh] w-full overflow-x-clip font-sans">
@@ -112,6 +148,11 @@ export default function App() {
         mode={activeMode}
         weather={weather}
         progress={session?.isActive ? journeyProgress : 0}
+        phase={screen === 'journey' ? journeyPhase : 'idle'}
+        fromCode={fromCode}
+        fromName={fromName}
+        toCode={toCode}
+        toName={toName}
         isActive={Boolean(session?.isActive && screen === 'journey')}
         isPaused={journeyPaused}
       />
@@ -122,7 +163,7 @@ export default function App() {
             <motion.div
               key="booking"
               {...screenTransition}
-              className="flex min-h-[100dvh] flex-col items-center justify-center p-4"
+              className="flex min-h-[100dvh] flex-col items-center justify-center px-2 py-3 sm:p-4"
             >
               <Booking
                 onBook={handleBook}
@@ -130,6 +171,9 @@ export default function App() {
                 onWeatherChange={handleWeatherChange}
                 onModeChange={setPreviewMode}
                 onAbout={() => setScreen('about')}
+                onAnalytics={() => setScreen('analytics')}
+                defaultPassenger={profile.username !== 'Pilot' ? profile.username : undefined}
+                sessionsCount={profile.sessions}
               />
             </motion.div>
           )}
@@ -165,6 +209,11 @@ export default function App() {
               >
                 <Journey
                   initialState={session}
+                  phase={journeyPhase}
+                  fromName={fromName}
+                  toName={toName}
+                  onStartCruise={handleStartCruise}
+                  onArrivalStart={handleArrivalStart}
                   onFinish={handleFinish}
                   onEarlyExit={handleExitToBooking}
                   onProgressChange={setJourneyProgress}
