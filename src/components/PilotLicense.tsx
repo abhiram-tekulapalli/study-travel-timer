@@ -16,9 +16,11 @@ export const PilotLicense: React.FC<PilotLicenseProps> = ({ profile, history }) 
   return (
     <motion.div
       id="pilot-license"
-      initial={{ rotateY: 90, opacity: 0 }}
-      animate={{ rotateY: 0, opacity: 1 }}
-      className="relative aspect-[1.6/1] w-full max-w-sm overflow-hidden rounded-[24px] border-2 border-white/20 bg-gradient-to-br from-indigo-900 via-blue-900 to-indigo-950 p-6 shadow-2xl"
+      initial={{ perspective: 900, rotateY: 20, opacity: 0, y: 10 }}
+      animate={{ rotateY: 0, opacity: 1, y: 0 }}
+      whileHover={{ y: -3 }}
+      transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+      className="relative aspect-[1.6/1] w-full max-w-sm overflow-hidden rounded-[24px] border border-white/20 bg-gradient-to-br from-indigo-950 via-blue-900 to-slate-950 p-6 shadow-2xl"
     >
       <div className="pointer-events-none absolute inset-0 opacity-10">
         <Globe className="h-full w-full scale-150 -translate-x-1/4 translate-y-1/4" />

@@ -3,7 +3,7 @@ import { BoardingPass } from '../BoardingPass';
 import { SessionState } from '../../types';
 import { FLIGHT_CITIES, TRAIN_CITIES, BUS_ROUTES } from '../../constants/data';
 import { toPng } from 'html-to-image';
-import { Share2 } from 'lucide-react';
+import { Share2, ArrowRight, ShieldAlert } from 'lucide-react';
 
 interface PassScreenProps {
   session: SessionState;
@@ -40,8 +40,8 @@ export const PassScreen: React.FC<PassScreenProps> = ({ session, onBoard }) => {
   return (
     <div className="relative z-10 flex min-h-[100dvh] flex-col items-center justify-center p-4 sm:p-6 [padding-bottom:calc(1rem+env(safe-area-inset-bottom))]">
       <div className="mb-6 text-center sm:mb-8">
-        <h2 className="mb-2 text-xl font-bold text-white">Your boarding pass is ready</h2>
-        <p className="text-sm text-gray-400">Please review your journey details before boarding.</p>
+        <h2 className="font-display mb-1.5 text-2xl font-bold text-white">Your boarding pass is ready</h2>
+        <p className="text-sm text-slate-300">Review your route details before departure.</p>
       </div>
 
       <BoardingPass
@@ -56,24 +56,26 @@ export const PassScreen: React.FC<PassScreenProps> = ({ session, onBoard }) => {
         vehicleId={session.vehicleId}
       />
 
-      <div className="mt-8 w-full max-w-[440px] space-y-4 sm:mt-12">
+      <div className="mt-8 w-full max-w-[440px] space-y-3 sm:mt-10">
         <button
           onClick={onBoard}
-          className="w-full rounded-2xl bg-blue-600 py-4 text-base font-bold text-white shadow-xl transition-all hover:bg-blue-500 active:scale-95 sm:text-lg"
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 py-4 text-base font-bold text-white shadow-[0_12px_28px_-8px_rgba(37,99,235,0.75)] transition-all hover:bg-blue-500 active:scale-[0.985] sm:text-lg"
         >
-          Board and Start Journey -&gt;
+          Board &amp; Start Journey
+          <ArrowRight size={18} />
         </button>
 
         <button
           onClick={exportPass}
-          className="flex w-full items-center justify-center gap-2 rounded-2xl border border-white/10 bg-white/5 py-3 text-sm font-bold text-gray-300 transition-all hover:bg-white/10 active:scale-95"
+          className="cockpit-surface flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-semibold text-slate-200 transition-colors hover:bg-white/10 active:scale-[0.985]"
         >
-          <Share2 size={16} /> Save Pass to Gallery
+          <Share2 size={16} /> Save Pass Image
         </button>
 
         {session.strictMode && (
-          <p className="text-center text-[10px] font-bold uppercase tracking-widest text-red-500 animate-pulse">
-            Strict mode active: no tab switching allowed
+          <p className="flex items-center justify-center gap-1.5 pt-1 text-center text-xs font-medium text-amber-300">
+            <ShieldAlert size={13} />
+            Strict mode active: switching tabs logs a distraction
           </p>
         )}
       </div>

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Profile, JourneyRecord } from '../../types';
-import { ArrowLeft, Flame, Download } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Flame, Download } from 'lucide-react';
 import { PilotLicense } from '../PilotLicense';
 import { BarChart, Bar, XAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell, PieChart, Pie } from 'recharts';
 import { toPng } from 'html-to-image';
@@ -54,11 +54,11 @@ export const Analytics: React.FC<AnalyticsProps> = ({ onBack, profile, history }
   const colors = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6'];
 
   return (
-    <div className="relative z-10 min-h-[100dvh] bg-[#0a0e1a] p-4 text-white sm:p-6 [padding-bottom:calc(1rem+env(safe-area-inset-bottom))]">
+    <div className="relative z-10 min-h-[100dvh] bg-[#070b14]/75 p-4 text-white sm:p-6 [padding-bottom:calc(1rem+env(safe-area-inset-bottom))]">
       <div className="mx-auto max-w-3xl py-6 sm:py-10">
         <div className="mb-8 flex items-center justify-between sm:mb-10">
-          <h2 className="text-2xl font-bold italic tracking-tighter sm:text-3xl">Analytics</h2>
-          <button onClick={onBack} className="rounded-xl border border-white/10 bg-white/5 p-3 hover:bg-white/10">
+          <h2 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">Analytics</h2>
+          <button onClick={onBack} className="cockpit-surface rounded-xl p-3 transition-colors hover:bg-white/10">
             <ArrowLeft size={20} />
           </button>
         </div>
@@ -148,8 +148,12 @@ export const Analytics: React.FC<AnalyticsProps> = ({ onBack, profile, history }
             {history.length > 0 ? history.slice(0, 5).map((h) => (
               <div key={`${h.id}-${h.timestamp}`} className="flex items-center justify-between rounded-xl border border-white/5 bg-white/5 p-4 transition-colors hover:border-white/10">
                 <div>
-                  <p className="text-sm font-bold tracking-tight">{h.from} -&gt; {h.to}</p>
-                  <p className="text-[10px] font-medium uppercase text-gray-500">{h.date} . {h.mode}</p>
+                  <p className="flex items-center gap-1.5 font-mono text-sm font-bold tracking-tight">
+                    <span>{h.from}</span>
+                    <ArrowRight size={12} className="text-slate-500" />
+                    <span>{h.to}</span>
+                  </p>
+                  <p className="text-[11px] font-medium capitalize text-slate-400">{h.date} · {h.mode}</p>
                 </div>
                 <div className="text-right">
                   <p className="text-lg font-black tabular-nums text-blue-400">{Math.floor(h.duration / 60000)}<span className="ml-1 text-[10px]">MIN</span></p>

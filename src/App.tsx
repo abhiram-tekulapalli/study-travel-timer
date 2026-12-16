@@ -1,19 +1,30 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Sky } from './components/Sky';
 import { Sky3D } from './components/Sky3D';
 import { Booking } from './components/screens/Booking';
 import { About } from './components/screens/About';
-import { JourneyRecord, Profile, SessionState } from './types';
+import { JourneyRecord, Profile, SessionState, TravelMode } from './types';
 
 const PassScreen = lazy(async () => import('./components/screens/PassScreen').then((m) => ({ default: m.PassScreen })));
 const Journey = lazy(async () => import('./components/screens/Journey').then((m) => ({ default: m.Journey })));
 const Landing = lazy(async () => import('./components/screens/Landing').then((m) => ({ default: m.Landing })));
 const Analytics = lazy(async () => import('./components/screens/Analytics').then((m) => ({ default: m.Analytics })));
 
+const screenTransition = {
+  initial: { opacity: 0, y: 12 },
+  animate: { opacity: 1, y: 0 },
+  exit: { opacity: 0, y: -10 },
+  transition: { duration: 0.28, ease: [0.16, 1, 0.3, 1] as const },
+};
+
 export default function App() {
   const [screen, setScreen] = useState<'booking' | 'pass' | 'journey' | 'landing' | 'analytics' | 'about'>('booking');
+  const [previewMode, setPreviewMode] = useState<TravelMode>('flight');
   const [session, setSession] = useState<SessionState | null>(null);
   const [lastRecord, setLastRecord] = useState<JourneyRecord | null>(null);
+  const [journeyProgress, setJourneyProgress] = useState(0);
+  const [journeyPaused, setJourneyPaused] = useState(false);
   const [profile, setProfile] = useState<Profile>({
     xp: 0,
     streak: 0,
@@ -21,20 +32,28 @@ export default function App() {
     totalMs: 0,
     distractions: 0,
     sessions: 0,
-    username: 'Pilot'
+    username: 'Pilot',
   });
   const [history, setHistory] = useState<JourneyRecord[]>([]);
   const [weather, setWeather] = useState<'clear' | 'rain' | 'cloudy'>('clear');
 
   useEffect(() => {
-    const moods: Array<'clear' | 'cloudy' | 'rain'> = ['clear', 'clear', 'clear', 'cloudy', 'rain'];
+    const moods: Array<'clear' | 'cloudy' | 'rain'> = ['clear', 'clear', 'cloudy', 'rain'];
     const nextWeather = moods[Math.floor(Math.random() * moods.length)];
     setWeather(nextWeather);
     (window as any).__LAST_WEATHER = nextWeather;
-  }, [screen]);
+  }, []);
+
+  const handleWeatherChange = useCallback((next: 'clear' | 'cloudy' | 'rain') => {
+    setWeather(next);
+    (window as any).__LAST_WEATHER = next;
+  }, []);
 
   const handleBook = (sessionState: SessionState) => {
     setSession(sessionState);
+    setPreviewMode(sessionState.mode);
+    setJourneyProgress(0);
+    setJourneyPaused(false);
     setScreen('pass');
   };
 
@@ -49,6 +68,8 @@ export default function App() {
         endTime: now + prev.totalTimeMs,
       };
     });
+    setJourneyProgress(0);
+    setJourneyPaused(false);
     setScreen('journey');
   };
 
@@ -67,68 +88,124 @@ export default function App() {
 
     setHistory((prev) => [record, ...prev]);
     setSession((prev) => (prev ? { ...prev, isActive: false, isPaused: false } : null));
+    setJourneyPaused(false);
     setScreen('landing');
   };
 
   const handleExitToBooking = () => {
     setSession(null);
+    setJourneyProgress(0);
+    setJourneyPaused(false);
     setScreen('booking');
   };
 
+  const activeMode = session?.mode ?? previewMode;
+
   return (
     <div className="relative min-h-[100dvh] w-full overflow-hidden font-sans">
-      <Sky mode={session?.mode ?? 'flight'} weather={weather} />
-      <Sky3D mode={session?.mode ?? 'flight'} weather={weather} progress={session?.isActive ? 0.5 : 0} />
+      <Sky mode={activeMode} weather={weather} />
+      <Sky3D
+        mode={activeMode}
+        weather={weather}
+        progress={session?.isActive ? journeyProgress : 0}
+        isActive={Boolean(session?.isActive && screen === 'journey')}
+        isPaused={journeyPaused}
+      />
 
       <main className="relative z-10 h-[100dvh] w-full overflow-y-auto overscroll-contain [padding-bottom:env(safe-area-inset-bottom)]">
-        {screen === 'booking' && (
-          <div className="min-h-full flex flex-col items-center justify-center p-4">
-            <Booking onBook={handleBook} weather={weather} onAbout={() => setScreen('about')} />
-          </div>
-        )}
+        <AnimatePresence mode="wait">
+          {screen === 'booking' && (
+            <motion.div
+              key="booking"
+              {...screenTransition}
+              className="flex min-h-full flex-col items-center justify-center p-4"
+            >
+              <Booking
+                onBook={handleBook}
+                weather={weather}
+                onWeatherChange={handleWeatherChange}
+                onModeChange={setPreviewMode}
+                onAbout={() => setScreen('about')}
+              />
+            </motion.div>
+          )}
 
-        {screen === 'about' && (
-          <About onBack={() => setScreen('booking')} />
-        )}
+          {screen === 'about' && (
+            <motion.div key="about" {...screenTransition}>
+              <About onBack={() => setScreen('booking')} />
+            </motion.div>
+          )}
 
-        <Suspense
-          fallback={
-            <div className="flex min-h-full items-center justify-center p-6 text-xs font-semibold uppercase tracking-[0.2em] text-gray-400">
-              Preparing cabin...
-            </div>
-          }
-        >
           {screen === 'pass' && session && (
-            <PassScreen
-              session={session}
-              onBoard={handleBoard}
-            />
+            <motion.div key="pass" {...screenTransition}>
+              <Suspense
+                fallback={
+                  <div className="flex min-h-[100dvh] items-center justify-center p-6 text-xs font-semibold tracking-[0.2em] text-slate-400">
+                    Preparing cabin...
+                  </div>
+                }
+              >
+                <PassScreen session={session} onBoard={handleBoard} />
+              </Suspense>
+            </motion.div>
           )}
 
           {screen === 'journey' && session && (
-            <Journey
-              initialState={session}
-              onFinish={handleFinish}
-              onEarlyExit={handleExitToBooking}
-            />
+            <motion.div key="journey" {...screenTransition}>
+              <Suspense
+                fallback={
+                  <div className="flex min-h-[100dvh] items-center justify-center p-6 text-xs font-semibold tracking-[0.2em] text-slate-400">
+                    Initializing instruments...
+                  </div>
+                }
+              >
+                <Journey
+                  initialState={session}
+                  onFinish={handleFinish}
+                  onEarlyExit={handleExitToBooking}
+                  onProgressChange={setJourneyProgress}
+                  onPausedChange={setJourneyPaused}
+                />
+              </Suspense>
+            </motion.div>
           )}
 
           {screen === 'landing' && lastRecord && (
-            <Landing
-              record={lastRecord}
-              onHome={handleExitToBooking}
-              onAnalytics={() => setScreen('analytics')}
-            />
+            <motion.div key="landing" {...screenTransition}>
+              <Suspense
+                fallback={
+                  <div className="flex min-h-[100dvh] items-center justify-center p-6 text-xs font-semibold tracking-[0.2em] text-slate-400">
+                    Preparing arrival pass...
+                  </div>
+                }
+              >
+                <Landing
+                  record={lastRecord}
+                  onHome={handleExitToBooking}
+                  onAnalytics={() => setScreen('analytics')}
+                />
+              </Suspense>
+            </motion.div>
           )}
 
           {screen === 'analytics' && (
-            <Analytics
-              profile={profile}
-              history={history}
-              onBack={handleExitToBooking}
-            />
+            <motion.div key="analytics" {...screenTransition}>
+              <Suspense
+                fallback={
+                  <div className="flex min-h-[100dvh] items-center justify-center p-6 text-xs font-semibold tracking-[0.2em] text-slate-400">
+                    Loading flight logs...
+                  </div>
+                }
+              >
+                <Analytics
+                  profile={profile}
+                  history={history}
+                  onBack={handleExitToBooking}
+                />
+              </Suspense>
+            </motion.div>
           )}
-        </Suspense>
+        </AnimatePresence>
       </main>
     </div>
   );

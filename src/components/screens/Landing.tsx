@@ -2,7 +2,7 @@ import React from 'react';
 import { JourneyRecord } from '../../types';
 import { cn } from '../../lib/utils';
 import { motion } from 'motion/react';
-import { Trophy, Home, CloudRain, Plane, Award, Download, BarChart3 } from 'lucide-react';
+import { Trophy, Home, CloudRain, Plane, Award, Download, BarChart3, ArrowRight } from 'lucide-react';
 import { getSessionFeedback } from '../../services/geminiService';
 import { toPng } from 'html-to-image';
 
@@ -50,10 +50,10 @@ export const Landing: React.FC<LandingProps> = ({ record, onHome, onAnalytics })
   };
 
   const getGrade = () => {
-    if (record.score >= 90) return { letter: 'A', color: 'text-green-500' };
-    if (record.score >= 75) return { letter: 'B', color: 'text-blue-500' };
-    if (record.score >= 60) return { letter: 'C', color: 'text-amber-500' };
-    return { letter: 'D', color: 'text-red-500' };
+    if (record.score >= 90) return { letter: 'A', color: 'text-emerald-400' };
+    if (record.score >= 75) return { letter: 'B', color: 'text-blue-400' };
+    if (record.score >= 60) return { letter: 'C', color: 'text-amber-400' };
+    return { letter: 'D', color: 'text-red-400' };
   };
 
   const grade = getGrade();
@@ -64,36 +64,43 @@ export const Landing: React.FC<LandingProps> = ({ record, onHome, onAnalytics })
         ref={cardRef}
         initial={{ y: 20, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
-        className="w-full max-w-md rounded-3xl border border-white/10 bg-[#1a2235] p-6 text-center shadow-2xl sm:p-8"
+        transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+        className="cockpit-surface w-full max-w-md rounded-3xl p-6 text-center sm:p-8"
       >
         <div className="mb-6">
-          <div className="mb-4 inline-flex rounded-full bg-blue-500/10 p-4">
-            <Trophy className="h-8 w-8 text-yellow-500" />
+          <div className="mb-4 inline-flex rounded-full bg-blue-500/15 p-4">
+            <Trophy className="h-8 w-8 text-amber-400" />
           </div>
-          <h2 className="text-2xl font-bold text-white">Journey Complete!</h2>
-          <p className="mt-1 text-sm text-gray-400">{record.from} -&gt; {record.to} . {record.subject}</p>
+          <h2 className="font-display text-2xl font-bold text-white">Journey Complete</h2>
+          <p className="mt-1.5 flex items-center justify-center gap-1.5 text-sm text-slate-300">
+            <span className="font-mono">{record.from}</span>
+            <ArrowRight size={13} className="text-slate-500" />
+            <span className="font-mono">{record.to}</span>
+            <span className="text-slate-500" aria-hidden="true">·</span>
+            <span>{record.subject}</span>
+          </p>
         </div>
 
-        <div className="mb-8 flex items-center justify-between rounded-2xl border border-white/10 bg-white/[0.03] p-6">
+        <div className="cockpit-inset mb-6 flex items-center justify-between rounded-2xl p-5">
           <div className="text-left">
-            <p className="text-[10px] font-bold uppercase tracking-widest text-gray-500">Focus Grade</p>
-            <p className="text-xs text-gray-400">Score: {record.score}/100</p>
+            <p className="text-xs font-medium text-slate-400">Focus Grade</p>
+            <p className="font-mono text-xs tabular-nums text-slate-300">Score: {record.score}/100</p>
           </div>
-          <div className={cn('text-5xl font-black', grade.color)}>{grade.letter}</div>
+          <div className={cn('font-display text-5xl font-extrabold', grade.color)}>{grade.letter}</div>
         </div>
 
-        <div className="mb-8 grid grid-cols-3 gap-2 sm:gap-4">
+        <div className="mb-6 grid grid-cols-3 gap-2 sm:gap-4">
           <div className="flex flex-col items-center">
-            <span className="text-[10px] font-bold uppercase text-gray-500">Time</span>
-            <span className="text-lg font-bold text-white">{Math.floor(record.duration / 60000)}m</span>
+            <span className="text-xs font-medium text-slate-400">Time</span>
+            <span className="font-mono text-lg font-bold tabular-nums text-white">{Math.floor(record.duration / 60000)}m</span>
           </div>
           <div className="flex flex-col items-center border-x border-white/10 px-2">
-            <span className="text-[10px] font-bold uppercase text-gray-500">XP Gained</span>
-            <span className="text-lg font-bold text-blue-400">+{Math.round(record.duration / 60000)}</span>
+            <span className="text-xs font-medium text-slate-400">XP Gained</span>
+            <span className="font-mono text-lg font-bold tabular-nums text-blue-400">+{Math.round(record.duration / 60000)}</span>
           </div>
           <div className="flex flex-col items-center">
-            <span className="text-[10px] font-bold uppercase text-gray-500">Penalty</span>
-            <span className="text-lg font-bold text-red-500">{record.distractions}</span>
+            <span className="text-xs font-medium text-slate-400">Penalty</span>
+            <span className="font-mono text-lg font-bold tabular-nums text-red-400">{record.distractions}</span>
           </div>
         </div>
 
