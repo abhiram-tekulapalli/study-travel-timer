@@ -99,10 +99,14 @@ export default function App() {
     setScreen('booking');
   };
 
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [screen]);
+
   const activeMode = session?.mode ?? previewMode;
 
   return (
-    <div className="relative min-h-[100dvh] w-full overflow-hidden font-sans">
+    <div className="relative min-h-[100dvh] w-full overflow-x-clip font-sans">
       <Sky mode={activeMode} weather={weather} />
       <Sky3D
         mode={activeMode}
@@ -112,13 +116,13 @@ export default function App() {
         isPaused={journeyPaused}
       />
 
-      <main className="relative z-10 h-[100dvh] w-full overflow-y-auto overscroll-contain [padding-bottom:env(safe-area-inset-bottom)]">
+      <main className="relative z-10 min-h-[100dvh] w-full [padding-bottom:env(safe-area-inset-bottom)]">
         <AnimatePresence mode="wait">
           {screen === 'booking' && (
             <motion.div
               key="booking"
               {...screenTransition}
-              className="flex min-h-full flex-col items-center justify-center p-4"
+              className="flex min-h-[100dvh] flex-col items-center justify-center p-4"
             >
               <Booking
                 onBook={handleBook}

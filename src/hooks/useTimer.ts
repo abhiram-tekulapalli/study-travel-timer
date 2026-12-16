@@ -15,6 +15,7 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
   const pauseTimeRef = useRef(0);
   const halfwayNotifiedRef = useRef(false);
   const finishedNotifiedRef = useRef(false);
+  const lastUiSyncRef = useRef(0);
 
   // The rAF loop and stop() read live values through refs. Putting them in
   // dependency arrays instead would recreate stop() on every tick, which tears
@@ -47,6 +48,7 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
     halfwayNotifiedRef.current = false;
     finishedNotifiedRef.current = false;
     breaksRef.current = 0;
+    lastUiSyncRef.current = 0;
     setBreaks(0);
   }, [initialState]);
 
@@ -136,8 +138,12 @@ export function useTimer(initialState: SessionState | null, onFinish: (record: J
         halfwayNotifiedRef.current = true;
       }
 
-      setTimeLeft(left);
-      setPct(currentPct);
+      timeLeftRef.current = left;
+      if (now - lastUiSyncRef.current >= 250) {
+        lastUiSyncRef.current = now;
+        setTimeLeft(left);
+        setPct(currentPct);
+      }
       rAFRef.current = requestAnimationFrame(loop);
     };
 

@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
+  CorridorHandles,
   createAirlinerGroup,
+  createBusCorridor,
   createBusGroup,
-  createTerrainChunk,
+  createFlightTerrainChunk,
+  createTrainCorridor,
   createTrainGroup,
   VehicleHandles,
 } from './sky3d/worldBuilders';
@@ -12,7 +14,6 @@ import {
 interface Sky3DProps {
   mode: 'flight' | 'train' | 'bus';
   weather?: 'clear' | 'rain' | 'cloudy';
-  /** 0..1 progress through the session, drives speed, altitude & sky progression. */
   progress?: number;
   isActive?: boolean;
   isPaused?: boolean;
@@ -22,48 +23,29 @@ interface Sky3DProps {
 const SKY_VERT = /* glsl */ `
   varying vec3 vWorldDir;
   void main() {
-    vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorldDir = normalize(position);
-    gl_Position = projectionMatrix * viewMatrix * wp;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
 
 const SKY_FRAG = /* glsl */ `
-  precision mediump float;
+  precision lowp float;
   varying vec3 vWorldDir;
-  uniform float uTime;
-  uniform float uDaylight; // 0 = night, 0.5 = dusk/dawn, 1.0 = noon
-  uniform float uTwilight; // 0..1 peak at dawn/dusk
+  uniform float uDaylight;
+  uniform float uTwilight;
   uniform float uRain;
   uniform float uCloudy;
   uniform vec3 uSunDir;
 
-  float hash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-  }
-
-  float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-      mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
-      u.y
-    );
-  }
-
   void main() {
     vec3 dir = normalize(vWorldDir);
-    float h = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
-    float up = clamp(dir.y, 0.0, 1.0);
+    float up = max(dir.y, 0.0);
 
-    // Night, twilight, and daylight sky zenith/horizon palettes
-    vec3 nightTop = vec3(0.02, 0.035, 0.085);
-    vec3 nightHoriz = vec3(0.055, 0.09, 0.18);
+    vec3 nightTop = vec3(0.012, 0.022, 0.058);
+    vec3 nightHoriz = vec3(0.038, 0.064, 0.135);
 
-    vec3 twiTop = vec3(0.11, 0.13, 0.30);
-    vec3 twiHoriz = vec3(0.88, 0.43, 0.24);
+    vec3 twiTop = vec3(0.085, 0.105, 0.25);
+    vec3 twiHoriz = vec3(0.86, 0.41, 0.22);
 
     vec3 dayTop = vec3(0.07, 0.27, 0.58);
     vec3 dayHoriz = vec3(0.45, 0.72, 0.94);
@@ -74,60 +56,58 @@ const SKY_FRAG = /* glsl */ `
     vec3 horizCol = mix(nightHoriz, dayHoriz, uDaylight);
     horizCol = mix(horizCol, twiHoriz, uTwilight);
 
-    // Overcast / rainy desaturation
-    float storm = clamp(uRain * 0.78 + uCloudy * 0.42, 0.0, 0.85);
-    vec3 stormTop = vec3(0.07, 0.10, 0.16);
-    vec3 stormHoriz = vec3(0.16, 0.21, 0.29);
+    float storm = clamp(uRain * 0.75 + uCloudy * 0.4, 0.0, 0.85);
+    vec3 stormTop = mix(vec3(0.02, 0.03, 0.06), vec3(0.09, 0.13, 0.20), uDaylight);
+    vec3 stormHoriz = mix(vec3(0.05, 0.07, 0.12), vec3(0.18, 0.24, 0.33), uDaylight);
     topCol = mix(topCol, stormTop, storm);
     horizCol = mix(horizCol, stormHoriz, storm);
 
-    vec3 col = mix(horizCol, topCol, pow(up, 0.55));
+    vec3 col = mix(horizCol, topCol, sqrt(up));
 
-    // Sun / Moon disc & Mie corona
-    float sunCos = max(dot(dir, normalize(uSunDir)), 0.0);
-    float corona = pow(sunCos, 6.0) * (0.28 + 0.35 * uTwilight) * (1.0 - storm * 0.8);
-    float disc = smoothstep(0.9978, 0.9994, sunCos) * (1.0 - storm * 0.85);
-    vec3 sunTint = mix(vec3(0.75, 0.86, 1.0), vec3(1.0, 0.82, 0.56), clamp(uDaylight + uTwilight, 0.0, 1.0));
-    col += sunTint * (corona + disc * 1.45);
-
-    // Subtle aurora band at night above horizon
-    float nightAmt = smoothstep(0.45, 0.05, uDaylight) * (1.0 - storm * 0.9);
-    if (nightAmt > 0.01 && dir.y > 0.02) {
-      float n1 = noise(vec2(dir.x * 3.5 + uTime * 0.05, dir.z * 2.0 - uTime * 0.03));
-      float n2 = noise(vec2(dir.x * 7.0 - uTime * 0.04, dir.y * 4.0));
-      float band = smoothstep(0.05, 0.32, dir.y) * smoothstep(0.65, 0.25, dir.y);
-      vec3 auroraCol = mix(vec3(0.08, 0.82, 0.62), vec3(0.28, 0.45, 0.95), n2);
-      col += auroraCol * pow(n1, 2.4) * band * nightAmt * 0.38;
-    }
-
-    // Crisp procedural stars at night
-    if (nightAmt > 0.02 && dir.y > 0.01) {
-      vec2 starGrid = vec2(atan(dir.z, dir.x) * 45.0, dir.y * 90.0);
-      vec2 cell = floor(starGrid);
-      float rnd = hash(cell);
-      if (rnd > 0.968) {
-        vec2 local = fract(starGrid) - 0.5;
-        float d = length(local);
-        float twinkle = 0.65 + 0.35 * sin(uTime * (2.0 + rnd * 4.0) + rnd * 40.0);
-        float star = smoothstep(0.22, 0.02, d) * twinkle * smoothstep(0.02, 0.25, dir.y);
-        col += vec3(0.88, 0.94, 1.0) * star * nightAmt * 0.95;
-      }
-    }
-
-    // Subtle horizon glow line
-    float horizGlow = exp(-abs(dir.y) * 9.5) * 0.25;
-    col += horizCol * horizGlow * (1.0 - h * 0.3);
+    float sunCos = max(dot(dir, uSunDir), 0.0);
+    float corona = pow(sunCos, 6.0) * (0.12 + 0.34 * uTwilight + 0.12 * uDaylight) * (1.0 - storm * 0.85);
+    float disc = smoothstep(0.9982, 0.9994, sunCos) * (1.0 - storm * 0.9);
+    vec3 bodyTint = mix(vec3(0.76, 0.86, 1.0), vec3(1.0, 0.82, 0.56), clamp(uDaylight + uTwilight, 0.0, 1.0));
+    col += bodyTint * (corona + disc * mix(0.75, 1.35, clamp(uDaylight + uTwilight, 0.0, 1.0)));
 
     gl_FragColor = vec4(col, 1.0);
   }
 `;
 
-// Reusable pre-allocated objects outside the render loop (Zero-GC)
+// Zero-GC reusable math objects
 const _dummy = new THREE.Object3D();
-const _color = new THREE.Color();
 const _sunDir = new THREE.Vector3();
 const _fogColor = new THREE.Color();
-const _cloudColor = new THREE.Color();
+const _stormFog = new THREE.Color(0x0b1220);
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function getLocalSkyState(date: Date): { daylight: number; twilight: number } {
+  const h = date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
+
+  let daylight = 0;
+  let twilight = 0;
+
+  if (h >= 5.0 && h < 6.75) {
+    daylight = smoothstep(5.0, 6.75, h) * 0.65;
+    twilight = Math.sin(THREE.MathUtils.clamp((h - 5.0) / 1.75, 0, 1) * Math.PI);
+  } else if (h >= 6.75 && h < 17.25) {
+    const mid = (h - 6.75) / 10.5;
+    daylight = 0.65 + 0.35 * Math.sin(mid * Math.PI);
+    twilight = 0;
+  } else if (h >= 17.25 && h < 19.75) {
+    daylight = (1 - smoothstep(17.25, 19.75, h)) * 0.65;
+    twilight = Math.sin(THREE.MathUtils.clamp((h - 17.25) / 2.5, 0, 1) * Math.PI);
+  } else {
+    daylight = 0;
+    twilight = 0;
+  }
+
+  return { daylight, twilight };
+}
 
 function detectSoftwareWebGL(): boolean {
   try {
@@ -179,10 +159,9 @@ export const Sky3D: React.FC<Sky3DProps> = ({
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMappingExposure = 1.08;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.25));
+    renderer.shadowMap.enabled = false;
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
@@ -199,211 +178,184 @@ export const Sky3D: React.FC<Sky3DProps> = ({
     renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
 
     const scene = new THREE.Scene();
-    const fog = new THREE.FogExp2(0x0b162a, 0.011);
+    const fog = new THREE.FogExp2(0x091124, 0.011);
     scene.fog = fog;
 
     const camera = new THREE.PerspectiveCamera(
-      52,
+      50,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.1,
-      260
+      220
     );
-    camera.position.set(0, 3.2, 11.5);
 
-    // Studio environment map for crisp reflections on aircraft fuselage, cockpit glass & rail steel
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    const envTarget = pmremGenerator.fromScene(roomEnv, 0.04);
-    scene.environment = envTarget.texture;
-    roomEnv.dispose();
-    pmremGenerator.dispose();
-
-    // Three-point outdoor lighting rig
-    const hemiLight = new THREE.HemisphereLight(0x8ec5fc, 0x0f172a, 0.75);
+    const hemiLight = new THREE.HemisphereLight(0x8ec5fc, 0x0b1220, 0.72);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfff1d6, 1.9);
+    const sunLight = new THREE.DirectionalLight(0xfff1d6, 1.7);
     sunLight.position.set(16, 18, -14);
-    if (!isSoftwareGl) {
-      sunLight.castShadow = true;
-      sunLight.shadow.mapSize.set(1024, 1024);
-      sunLight.shadow.camera.near = 1;
-      sunLight.shadow.camera.far = 65;
-      const d = 14;
-      sunLight.shadow.camera.left = -d;
-      sunLight.shadow.camera.right = d;
-      sunLight.shadow.camera.top = d;
-      sunLight.shadow.camera.bottom = -d;
-      sunLight.shadow.bias = -0.0005;
-      sunLight.shadow.normalBias = 0.02;
-    }
     scene.add(sunLight);
 
-    const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.65);
+    const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.6);
     rimLight.position.set(-10, 6, 14);
     scene.add(rimLight);
 
-    // Atmospheric Sky Dome
-    const skyGeo = new THREE.SphereGeometry(165, 32, 24);
+    // 1. Featherweight Atmospheric Sky Dome
+    const skyGeo = new THREE.SphereGeometry(155, 20, 14);
     const skyMat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERT,
       fragmentShader: SKY_FRAG,
       side: THREE.BackSide,
       depthWrite: false,
       uniforms: {
-        uTime: { value: 0 },
-        uDaylight: { value: 0.45 },
-        uTwilight: { value: 0.35 },
+        uDaylight: { value: 0 },
+        uTwilight: { value: 0 },
         uRain: { value: 0 },
         uCloudy: { value: 0 },
-        uSunDir: { value: new THREE.Vector3(0.4, 0.25, -0.85) },
+        uSunDir: { value: new THREE.Vector3(0.35, 0.3, -0.85) },
       },
     });
-    const skyDome = new THREE.Mesh(skyGeo, skyMat);
-    scene.add(skyDome);
+    scene.add(new THREE.Mesh(skyGeo, skyMat));
 
-    // Seamless twin scrolling 3D mountain terrain chunks
-    const terrainDepth = 96;
-    const terrainWidth = 110;
-    const terrainA = createTerrainChunk(terrainWidth, terrainDepth, 46, 42);
-    const terrainB = createTerrainChunk(terrainWidth, terrainDepth, 46, 42);
-    terrainA.position.set(0, -6.5, -18);
-    terrainB.position.set(0, -6.5, -18 - terrainDepth);
-    scene.add(terrainA, terrainB);
-
-    // Subtle glowing valley water river strip down the canyon
-    const riverGeo = new THREE.PlaneGeometry(10, terrainDepth * 2);
-    riverGeo.rotateX(-Math.PI / 2);
-    const riverMat = new THREE.MeshPhysicalMaterial({
-      color: 0x0a2540,
-      metalness: 0.85,
-      roughness: 0.16,
-      clearcoat: 1.0,
+    // Lightweight 3D Starfield Points (zero per-pixel cost!)
+    const starCount = 220;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(0.08 + Math.random() * 0.92);
+      const r = 135;
+      starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPos[i * 3 + 1] = r * Math.cos(phi);
+      starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    const starMat = new THREE.PointsMaterial({
+      color: 0xe2e8f0,
+      size: 1.15,
+      sizeAttenuation: false,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.9,
+      depthWrite: false,
     });
-    const river = new THREE.Mesh(riverGeo, riverMat);
-    river.position.set(0, -6.15, -terrainDepth * 0.65);
-    scene.add(river);
+    const starField = new THREE.Points(starGeo, starMat);
+    scene.add(starField);
 
-    // City / valley glow lights along terrain floor (InstancedMesh)
-    const cityLightCount = 90;
-    const cityGeo = new THREE.SphereGeometry(0.12, 6, 6);
+    // 2. FLIGHT-ONLY World
+    const flightWorld = new THREE.Group();
+    const terrainDepth = 96;
+    const terrainA = createFlightTerrainChunk(104, terrainDepth, 26, 22);
+    const terrainB = createFlightTerrainChunk(104, terrainDepth, 26, 22);
+    terrainA.position.set(0, -10.5, -18);
+    terrainB.position.set(0, -10.5, -18 - terrainDepth);
+    flightWorld.add(terrainA, terrainB);
+
+    const cityLightCount = 44;
+    const cityGeo = new THREE.SphereGeometry(0.11, 4, 4);
     const cityMat = new THREE.MeshBasicMaterial({ color: 0xfde68a });
     const cityLights = new THREE.InstancedMesh(cityGeo, cityMat, cityLightCount);
     cityLights.frustumCulled = false;
-    const citySeeds = Array.from({ length: cityLightCount }, (_, i) => {
-      const side = i % 2 === 0 ? 1 : -1;
-      return {
-        x: side * (5.5 + Math.random() * 14),
-        z: -Math.random() * terrainDepth * 1.4,
-        scale: 0.6 + Math.random() * 1.3,
-        warmth: Math.random(),
-      };
-    });
-    citySeeds.forEach((c, i) => {
-      _dummy.position.set(c.x, -5.6, c.z);
-      _dummy.scale.setScalar(c.scale);
-      _dummy.updateMatrix();
-      cityLights.setMatrixAt(i, _dummy.matrix);
-      _color.setHSL(0.08 + c.warmth * 0.06, 0.9, 0.65);
-      cityLights.setColorAt(i, _color);
-    });
-    cityLights.instanceMatrix.needsUpdate = true;
-    if (cityLights.instanceColor) cityLights.instanceColor.needsUpdate = true;
+    const citySeeds = Array.from({ length: cityLightCount }, (_, i) => ({
+      x: (i % 2 === 0 ? 1 : -1) * (4 + Math.random() * 14),
+      z: -Math.random() * terrainDepth * 1.4,
+      scale: 0.6 + Math.random() * 1.1,
+    }));
     cityLights.computeBoundingSphere();
-    scene.add(cityLights);
+    flightWorld.add(cityLights);
+    scene.add(flightWorld);
 
-    // Volumetric 3D Cloud Clusters (InstancedMesh)
-    const cloudClusterCount = 24;
-    const puffsPerCluster = 4;
-    const totalPuffs = cloudClusterCount * puffsPerCluster;
-    const puffGeo = new THREE.IcosahedronGeometry(1.15, 2);
+    // Sky Clouds
+    const cloudClusterCount = 12;
+    const puffsPerCluster = 2;
+    const puffGeo = new THREE.IcosahedronGeometry(1.15, 1);
     const puffMat = new THREE.MeshStandardMaterial({
       color: 0xe2e8f0,
-      roughness: 0.92,
-      metalness: 0.02,
+      roughness: 0.95,
+      metalness: 0.0,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.66,
     });
-    const cloudsMesh = new THREE.InstancedMesh(puffGeo, puffMat, totalPuffs);
+    const cloudsMesh = new THREE.InstancedMesh(puffGeo, puffMat, cloudClusterCount * puffsPerCluster);
     cloudsMesh.frustumCulled = false;
-
-    const cloudData = Array.from({ length: cloudClusterCount }, (_, ci) => {
-      const clusterX = (Math.random() - 0.5) * 68;
-      const clusterY = 2.5 + Math.random() * 13;
-      const clusterZ = -8 - Math.random() * 105;
-      const speed = 0.6 + Math.random() * 0.8;
-      const puffs = Array.from({ length: puffsPerCluster }, (__, pi) => ({
-        ox: (pi - 1.5) * (0.9 + Math.random() * 0.6),
-        oy: (Math.random() - 0.5) * 0.7,
-        oz: (Math.random() - 0.5) * 1.1,
-        sx: 1.1 + Math.random() * 1.4,
-        sy: 0.55 + Math.random() * 0.45,
-        sz: 0.9 + Math.random() * 1.0,
-      }));
-      return { x: clusterX, y: clusterY, z: clusterZ, speed, puffs, id: ci };
-    });
+    const cloudData = Array.from({ length: cloudClusterCount }, (_, ci) => ({
+      x: (Math.random() - 0.5) * 60,
+      y: Math.random() * 6.5,
+      z: -12 - Math.random() * 96,
+      speed: 0.6 + Math.random() * 0.6,
+      puffs: Array.from({ length: puffsPerCluster }, (__, pi) => ({
+        ox: (pi - 0.5) * 1.35,
+        oy: (Math.random() - 0.5) * 0.45,
+        oz: (Math.random() - 0.5) * 0.8,
+        sx: 1.35 + Math.random() * 1.0,
+        sy: 0.52 + Math.random() * 0.3,
+        sz: 0.95 + Math.random() * 0.7,
+      })),
+      id: ci,
+    }));
     cloudsMesh.computeBoundingSphere();
     scene.add(cloudsMesh);
 
-    // 3D Speed Streaks / Wind Particles (InstancedMesh)
-    const streakCount = 55;
-    const streakGeo = new THREE.BoxGeometry(0.025, 0.025, 2.6);
+    // 3. TRAIN & BUS Corridors + Hero Vehicles
+    const trainCorridor: CorridorHandles = createTrainCorridor();
+    const busCorridor: CorridorHandles = createBusCorridor();
+
+    const airliner: VehicleHandles = createAirlinerGroup();
+    const train: VehicleHandles = createTrainGroup();
+    const bus: VehicleHandles = createBusGroup();
+
+    const trainStage = new THREE.Group();
+    trainStage.rotation.y = -0.35;
+    trainStage.add(trainCorridor.root, train.root);
+
+    const busStage = new THREE.Group();
+    busStage.rotation.y = -0.35;
+    busStage.add(busCorridor.root, bus.root);
+
+    scene.add(airliner.root, trainStage, busStage);
+
+    // Wind streaks & Rain
+    const streakCount = 24;
+    const streakGeo = new THREE.BoxGeometry(0.022, 0.022, 2.2);
     const streakMat = new THREE.MeshBasicMaterial({
       color: 0x93c5fd,
       transparent: true,
-      opacity: 0.25,
+      opacity: 0.22,
       depthWrite: false,
     });
     const streaksMesh = new THREE.InstancedMesh(streakGeo, streakMat, streakCount);
     streaksMesh.frustumCulled = false;
     const streakData = Array.from({ length: streakCount }, () => ({
-      x: (Math.random() - 0.5) * 28,
-      y: -2 + Math.random() * 12,
-      z: -Math.random() * 70,
-      speed: 18 + Math.random() * 20,
+      x: (Math.random() - 0.5) * 24,
+      y: 0.5 + Math.random() * 9,
+      z: -Math.random() * 64,
+      speed: 18 + Math.random() * 16,
     }));
     streaksMesh.computeBoundingSphere();
     scene.add(streaksMesh);
 
-    // 3D Rain Streaks (InstancedMesh)
-    const rainCount = 160;
-    const rainGeo = new THREE.BoxGeometry(0.018, 0.95, 0.018);
+    const rainCount = 72;
+    const rainGeo = new THREE.BoxGeometry(0.016, 0.85, 0.016);
     const rainMat = new THREE.MeshBasicMaterial({
       color: 0xcbd5e1,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.4,
       depthWrite: false,
     });
     const rainMesh = new THREE.InstancedMesh(rainGeo, rainMat, rainCount);
     rainMesh.frustumCulled = false;
     const rainData = Array.from({ length: rainCount }, () => ({
-      x: (Math.random() - 0.5) * 32,
-      y: Math.random() * 20 - 4,
-      z: 6 - Math.random() * 44,
-      speed: 24 + Math.random() * 12,
+      x: (Math.random() - 0.5) * 28,
+      y: Math.random() * 18 - 2,
+      z: 6 - Math.random() * 40,
+      speed: 22 + Math.random() * 10,
     }));
     rainMesh.computeBoundingSphere();
     scene.add(rainMesh);
 
-    // Mode-specific composite 3D Hero Vehicles
-    const airliner: VehicleHandles = createAirlinerGroup();
-    const train: VehicleHandles = createTrainGroup();
-    const bus: VehicleHandles = createBusGroup();
-
-    const vehicleStage = new THREE.Group();
-    vehicleStage.add(airliner.root, train.root, bus.root);
-    scene.add(vehicleStage);
-
-    // Pointer parallax state
     let pointerX = 0;
     let pointerY = 0;
     const onPointerMove = (e: PointerEvent) => {
-      const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
-      const ny = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
-      pointerX = nx;
-      pointerY = ny;
+      pointerX = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
+      pointerY = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
     };
     window.addEventListener('pointermove', onPointerMove, { passive: true });
 
@@ -418,16 +370,12 @@ export const Sky3D: React.FC<Sky3DProps> = ({
     onResize();
     window.addEventListener('resize', onResize);
 
-    // Pre-warm shaders on GPU
-    if (!isSoftwareGl) {
-      renderer.compile(scene, camera);
-    }
-
-    // Damped state variables
-    let camX = 0;
-    let camY = 3.0;
-    let camZ = 11.2;
-    let camFov = 52;
+    let camX = -0.8;
+    let camY = 2.4;
+    let camZ = 10.2;
+    let camFov = 50;
+    let lookX = 0.6;
+    let lookY = 1.2;
     let vehicleRoll = 0;
     let vehiclePitch = 0;
     let terrainOffset = 0;
@@ -436,12 +384,8 @@ export const Sky3D: React.FC<Sky3DProps> = ({
     let frameId = 0;
     let disposed = false;
 
-    const hr = new Date().getHours();
-    const baseHourFactor = (() => {
-      // Map local hour to 0 (night) .. 1 (bright midday)
-      const rad = ((hr - 6) / 24) * Math.PI * 2;
-      return THREE.MathUtils.clamp(Math.sin(rad) * 0.5 + 0.5, 0.08, 1.0);
-    })();
+    let skyState = getLocalSkyState(new Date());
+    let lastClockSync = performance.now();
 
     const afterDraw = (cb: () => void) => {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -467,9 +411,13 @@ export const Sky3D: React.FC<Sky3DProps> = ({
     const tick = () => {
       if (disposed) return;
       const now = performance.now();
-      const rawDt = (now - lastTime) / 1000;
+      const dt = Math.min((now - lastTime) / 1000, 0.08);
       lastTime = now;
-      const dt = Math.min(rawDt, 0.08);
+
+      if (now - lastClockSync > 10000) {
+        skyState = getLocalSkyState(new Date());
+        lastClockSync = now;
+      }
 
       const {
         mode: curMode,
@@ -479,94 +427,216 @@ export const Sky3D: React.FC<Sky3DProps> = ({
         isPaused: curPaused,
       } = propsRef.current;
 
-      const motionScale = reduceMotion ? 0 : curPaused ? 0.12 : curActive ? 1.35 : 0.72;
+      const motionScale = reduceMotion ? 0 : curPaused ? 0.12 : curActive ? 1.3 : 0.78;
       elapsed += dt * motionScale;
 
-      // Smooth time-of-day progression across journey
-      const progShift = curActive ? curProgress * 0.42 : Math.sin(elapsed * 0.03) * 0.08;
-      const daylight = THREE.MathUtils.clamp(baseHourFactor + progShift * 0.5, 0.06, 1.0);
-      const twilight = Math.exp(-Math.pow((daylight - 0.36) / 0.17, 2));
+      const { daylight, twilight } = skyState;
       const isRain = curWeather === 'rain';
       const isCloudy = curWeather === 'cloudy';
+      const nightFactor = smoothstep(0.35, 0.0, daylight);
 
-      // Sun arc direction
-      const sunElev = THREE.MathUtils.lerp(-0.14, 0.62, daylight);
-      _sunDir.set(Math.sin(elapsed * 0.04) * 0.35 + 0.35, sunElev, -0.88).normalize();
-      skyMat.uniforms.uTime.value = elapsed;
+      const bodyElev = daylight > 0.05 ? THREE.MathUtils.lerp(-0.08, 0.62, daylight) : 0.34;
+      _sunDir.set(0.32, bodyElev, -0.88).normalize();
       skyMat.uniforms.uDaylight.value = daylight;
       skyMat.uniforms.uTwilight.value = twilight;
       skyMat.uniforms.uRain.value = isRain ? 1.0 : 0.0;
       skyMat.uniforms.uCloudy.value = isCloudy ? 1.0 : 0.0;
       skyMat.uniforms.uSunDir.value.copy(_sunDir);
 
-      // Dynamic lighting & fog matched to sky
-      sunLight.position.copy(_sunDir).multiplyScalar(32);
-      sunLight.intensity = THREE.MathUtils.lerp(0.45, 2.2, daylight) * (isRain ? 0.55 : 1.0);
+      starField.visible = nightFactor > 0.03 && !isRain;
+      starMat.opacity = nightFactor * (isCloudy ? 0.35 : 0.95);
+      starField.rotation.y += dt * 0.004;
+
+      sunLight.position.copy(_sunDir).multiplyScalar(28);
+      sunLight.intensity = THREE.MathUtils.lerp(0.38, 2.0, daylight) * (isRain ? 0.55 : 1.0);
       sunLight.color.setHSL(
-        THREE.MathUtils.lerp(0.62, 0.09, twilight * 0.9 + (1 - daylight) * 0.2),
-        THREE.MathUtils.lerp(0.18, 0.85, twilight),
-        THREE.MathUtils.lerp(0.75, 0.92, daylight)
+        THREE.MathUtils.lerp(0.61, 0.09, twilight * 0.9 + nightFactor * 0.05),
+        THREE.MathUtils.lerp(0.22, 0.85, twilight),
+        THREE.MathUtils.lerp(0.65, 0.94, daylight)
       );
-      hemiLight.intensity = THREE.MathUtils.lerp(0.35, 0.85, daylight);
+      hemiLight.intensity = THREE.MathUtils.lerp(0.28, 0.85, daylight);
+      renderer.toneMappingExposure = THREE.MathUtils.lerp(0.9, 1.12, daylight);
 
       _fogColor.setRGB(
-        THREE.MathUtils.lerp(0.04, 0.38, daylight) + twilight * 0.28,
-        THREE.MathUtils.lerp(0.07, 0.55, daylight) + twilight * 0.12,
-        THREE.MathUtils.lerp(0.15, 0.78, daylight)
+        THREE.MathUtils.lerp(0.025, 0.38, daylight) + twilight * 0.25,
+        THREE.MathUtils.lerp(0.045, 0.55, daylight) + twilight * 0.11,
+        THREE.MathUtils.lerp(0.11, 0.78, daylight)
       );
       if (isRain || isCloudy) {
-        _fogColor.lerp(_cloudColor.setHex(0x162032), isRain ? 0.65 : 0.35);
+        _fogColor.lerp(_stormFog, isRain ? 0.65 : 0.35);
       }
       fog.color.copy(_fogColor);
-      fog.density = isRain ? 0.017 : isCloudy ? 0.0135 : 0.0095;
+      fog.density = isRain ? 0.016 : isCloudy ? 0.013 : 0.0095;
 
-      // Toggle active 3D hero vehicle & position in atmospheric viewport
-      airliner.root.visible = curMode === 'flight';
-      train.root.visible = curMode === 'train';
-      bus.root.visible = curMode === 'bus';
+      const isFlight = curMode === 'flight';
+      const isTrain = curMode === 'train';
+      const isBus = curMode === 'bus';
 
-      // Scroll terrain forward
-      const worldSpeed =
-        (curMode === 'flight' ? 14 : curMode === 'train' ? 20 : 13) * motionScale;
-      terrainOffset = (terrainOffset + dt * worldSpeed) % terrainDepth;
-      terrainA.position.z = -18 + terrainOffset;
-      terrainB.position.z = -18 + terrainOffset - terrainDepth;
+      flightWorld.visible = isFlight;
+      airliner.root.visible = isFlight;
+      trainStage.visible = isTrain;
+      busStage.visible = isBus;
 
-      // Scroll valley city lights & adjust visibility at dusk/night
-      const nightGlow = THREE.MathUtils.clamp(1.15 - daylight * 1.35, 0.12, 1.0);
-      cityMat.color.setRGB(1.0 * nightGlow, 0.88 * nightGlow, 0.54 * nightGlow);
-      for (let i = 0; i < cityLightCount; i++) {
-        const c = citySeeds[i];
-        c.z += dt * worldSpeed;
-        if (c.z > 14) c.z -= terrainDepth * 1.4;
-        _dummy.position.set(c.x, -5.6, c.z);
-        _dummy.scale.setScalar(c.scale * (0.7 + 0.3 * nightGlow));
-        _dummy.updateMatrix();
-        cityLights.setMatrixAt(i, _dummy.matrix);
+      const worldSpeed = (isFlight ? 14 : isTrain ? 22 : 16) * motionScale;
+
+      if (isFlight) {
+        terrainOffset = (terrainOffset + dt * worldSpeed) % terrainDepth;
+        terrainA.position.z = -18 - terrainOffset;
+        terrainB.position.z = -18 - terrainOffset + terrainDepth;
+
+        const cityGlow = Math.max(0.08, nightFactor);
+        cityMat.color.setRGB(1.0 * cityGlow, 0.85 * cityGlow, 0.5 * cityGlow);
+        for (let i = 0; i < cityLightCount; i++) {
+          const c = citySeeds[i];
+          c.z -= dt * worldSpeed;
+          if (c.z < -terrainDepth * 1.3) c.z += terrainDepth * 1.4;
+          _dummy.position.set(c.x, -9.8, c.z);
+          _dummy.rotation.set(0, 0, 0);
+          _dummy.scale.setScalar(c.scale * (0.65 + 0.35 * nightFactor));
+          _dummy.updateMatrix();
+          cityLights.setMatrixAt(i, _dummy.matrix);
+        }
+        cityLights.instanceMatrix.needsUpdate = true;
+
+        const targetRoll = Math.sin(elapsed * 0.75) * 0.09 - pointerX * 0.06;
+        const targetPitch =
+          Math.cos(elapsed * 0.9) * 0.03 +
+          (curActive && curProgress < 0.12 ? 0.14 : curProgress > 0.88 ? -0.1 : 0);
+        vehicleRoll = THREE.MathUtils.damp(vehicleRoll, targetRoll, 4.5, dt);
+        vehiclePitch = THREE.MathUtils.damp(vehiclePitch, targetPitch, 4.5, dt);
+
+        airliner.root.position.set(
+          2.2 + Math.sin(elapsed * 0.55) * 0.45,
+          1.4 + Math.cos(elapsed * 0.9) * 0.25,
+          0.4
+        );
+        airliner.root.rotation.set(vehiclePitch, -0.56, vehicleRoll);
+
+        const pulse = Math.sin(elapsed * 6.0) > 0.65 ? 1.45 : 0.55;
+        airliner.strobes.forEach((s) => s.scale.setScalar(pulse));
       }
-      cityLights.instanceMatrix.needsUpdate = true;
 
-      // Animate 3D volumetric cloud clusters
-      const cloudBrightness = isRain ? 0.28 : isCloudy ? 0.58 : THREE.MathUtils.lerp(0.26, 0.96, daylight);
+      if (isTrain && trainCorridor.sleepers && trainCorridor.sleeperZ && trainCorridor.poles && trainCorridor.poleZ && trainCorridor.trees && trainCorridor.treeData) {
+        const len = trainCorridor.trackLength;
+        for (let i = 0; i < trainCorridor.sleeperZ.length; i++) {
+          trainCorridor.sleeperZ[i] -= dt * worldSpeed;
+          if (trainCorridor.sleeperZ[i] < 12 - len) trainCorridor.sleeperZ[i] += len;
+          _dummy.position.set(0, -0.01, trainCorridor.sleeperZ[i]);
+          _dummy.rotation.set(0, 0, 0);
+          _dummy.scale.setScalar(1);
+          _dummy.updateMatrix();
+          trainCorridor.sleepers.setMatrixAt(i, _dummy.matrix);
+        }
+        trainCorridor.sleepers.instanceMatrix.needsUpdate = true;
+
+        for (let i = 0; i < trainCorridor.poleZ.length; i++) {
+          trainCorridor.poleZ[i] -= dt * worldSpeed;
+          if (trainCorridor.poleZ[i] < 12 - len) trainCorridor.poleZ[i] += len;
+          _dummy.position.set(-1.65, 1.55, trainCorridor.poleZ[i]);
+          _dummy.rotation.set(0, 0, 0);
+          _dummy.scale.setScalar(1);
+          _dummy.updateMatrix();
+          trainCorridor.poles.setMatrixAt(i, _dummy.matrix);
+        }
+        trainCorridor.poles.instanceMatrix.needsUpdate = true;
+
+        for (let i = 0; i < trainCorridor.treeData.length; i++) {
+          const t = trainCorridor.treeData[i];
+          t.z -= dt * worldSpeed;
+          if (t.z < 12 - len) t.z += len;
+          _dummy.position.set(t.x, 1.3 * t.s, t.z);
+          _dummy.rotation.set(0, i, 0);
+          _dummy.scale.setScalar(t.s);
+          _dummy.updateMatrix();
+          trainCorridor.trees.setMatrixAt(i, _dummy.matrix);
+        }
+        trainCorridor.trees.instanceMatrix.needsUpdate = true;
+
+        train.root.position.set(0, 0.05 + Math.sin(elapsed * 11) * 0.012, 0.5);
+        train.root.rotation.set(0, 0, Math.sin(elapsed * 2.2) * 0.01);
+        train.wheels.forEach((w) => {
+          w.rotation.x += dt * worldSpeed * 0.85;
+        });
+      }
+
+      if (isBus && busCorridor.dashes && busCorridor.dashZ && busCorridor.poles && busCorridor.lamps && busCorridor.lampZ && busCorridor.trees && busCorridor.treeData) {
+        const len = busCorridor.trackLength;
+        for (let i = 0; i < busCorridor.dashZ.length; i++) {
+          busCorridor.dashZ[i] -= dt * worldSpeed;
+          if (busCorridor.dashZ[i] < 12 - len) busCorridor.dashZ[i] += len;
+          _dummy.position.set(0, 0.006, busCorridor.dashZ[i]);
+          _dummy.rotation.set(0, 0, 0);
+          _dummy.scale.setScalar(1);
+          _dummy.updateMatrix();
+          busCorridor.dashes.setMatrixAt(i, _dummy.matrix);
+        }
+        busCorridor.dashes.instanceMatrix.needsUpdate = true;
+
+        if (busCorridor.lampBulbMat) {
+          const lampGlow = 0.25 + 0.75 * nightFactor;
+          busCorridor.lampBulbMat.color.setRGB(1.0 * lampGlow, 0.9 * lampGlow, 0.55 * lampGlow);
+        }
+
+        for (let i = 0; i < busCorridor.lampZ.length; i++) {
+          busCorridor.lampZ[i] -= dt * worldSpeed;
+          if (busCorridor.lampZ[i] < 12 - len) busCorridor.lampZ[i] += len;
+          _dummy.position.set(3.2, 1.78, busCorridor.lampZ[i]);
+          _dummy.rotation.set(0, 0, 0);
+          _dummy.scale.setScalar(1);
+          _dummy.updateMatrix();
+          busCorridor.poles.setMatrixAt(i, _dummy.matrix);
+
+          _dummy.position.set(2.95, 3.55, busCorridor.lampZ[i]);
+          _dummy.scale.setScalar(0.8 + 0.4 * nightFactor);
+          _dummy.updateMatrix();
+          busCorridor.lamps.setMatrixAt(i, _dummy.matrix);
+        }
+        busCorridor.poles.instanceMatrix.needsUpdate = true;
+        busCorridor.lamps.instanceMatrix.needsUpdate = true;
+
+        for (let i = 0; i < busCorridor.treeData.length; i++) {
+          const t = busCorridor.treeData[i];
+          t.z -= dt * worldSpeed;
+          if (t.z < 12 - len) t.z += len;
+          _dummy.position.set(t.x, 1.4 * t.s, t.z);
+          _dummy.rotation.set(0, i, 0);
+          _dummy.scale.setScalar(t.s);
+          _dummy.updateMatrix();
+          busCorridor.trees.setMatrixAt(i, _dummy.matrix);
+        }
+        busCorridor.trees.instanceMatrix.needsUpdate = true;
+
+        bus.root.position.set(1.15, Math.abs(Math.sin(elapsed * 8)) * 0.015, 0.8);
+        bus.root.rotation.set(0, 0, 0);
+        bus.wheels.forEach((w) => {
+          w.rotation.x += dt * worldSpeed * 0.75;
+        });
+      }
+
+      const cloudBright = isRain
+        ? THREE.MathUtils.lerp(0.1, 0.28, daylight)
+        : isCloudy
+          ? THREE.MathUtils.lerp(0.14, 0.56, daylight)
+          : THREE.MathUtils.lerp(0.1, 0.94, daylight);
       puffMat.color.setRGB(
-        cloudBrightness + twilight * 0.22,
-        cloudBrightness + twilight * 0.08,
-        cloudBrightness + (1 - daylight) * 0.08
+        cloudBright + twilight * 0.24,
+        cloudBright + twilight * 0.08,
+        cloudBright + nightFactor * 0.04
       );
-      puffMat.opacity = isCloudy || isRain ? 0.86 : 0.7;
+      puffMat.opacity = isCloudy || isRain ? 0.8 : isFlight ? 0.72 : 0.48;
 
       let puffIdx = 0;
       for (let ci = 0; ci < cloudClusterCount; ci++) {
         const cl = cloudData[ci];
-        cl.z += dt * (worldSpeed * 0.48 + cl.speed * 2.5);
-        if (cl.z > 18) {
-          cl.z = -105;
-          cl.x = (Math.random() - 0.5) * 68;
+        cl.z -= dt * (worldSpeed * (isFlight ? 0.45 : 0.16) + cl.speed * 1.5);
+        if (cl.z < -96) {
+          cl.z = 16;
+          cl.x = (Math.random() - 0.5) * 60;
         }
-        const yOff = curMode === 'flight' ? -1.8 : 4.2;
+        const yBase = isFlight ? -2.4 : 8.5;
         for (let pi = 0; pi < puffsPerCluster; pi++) {
           const p = cl.puffs[pi];
-          _dummy.position.set(cl.x + p.ox, cl.y + yOff + p.oy, cl.z + p.oz);
+          _dummy.position.set(cl.x + p.ox, cl.y + yBase + p.oy, cl.z + p.oz);
           _dummy.rotation.set(0, ci * 0.4 + pi * 0.7, 0);
           _dummy.scale.set(p.sx, p.sy, p.sz);
           _dummy.updateMatrix();
@@ -575,37 +645,35 @@ export const Sky3D: React.FC<Sky3DProps> = ({
       }
       cloudsMesh.instanceMatrix.needsUpdate = true;
 
-      // Animate speed streaks
-      streakMat.opacity = curActive && !curPaused ? 0.34 : 0.14;
+      streakMat.opacity = curActive && !curPaused ? 0.3 : 0.14;
       for (let i = 0; i < streakCount; i++) {
         const s = streakData[i];
-        s.z += dt * s.speed * (curActive ? 1.5 : 0.75) * (reduceMotion ? 0 : 1);
-        if (s.z > 14) {
-          s.z = -70;
-          s.x = (Math.random() - 0.5) * 28;
-          s.y = -2 + Math.random() * 12;
+        s.z -= dt * s.speed * (curActive ? 1.4 : 0.75) * (reduceMotion ? 0 : 1);
+        if (s.z < -64) {
+          s.z = 14;
+          s.x = (Math.random() - 0.5) * 24;
+          s.y = 0.5 + Math.random() * 9;
         }
         _dummy.position.set(s.x, s.y, s.z);
         _dummy.rotation.set(0, 0, 0);
-        _dummy.scale.set(1, 1, curActive ? 1.35 : 0.8);
+        _dummy.scale.set(1, 1, curActive ? 1.3 : 0.8);
         _dummy.updateMatrix();
         streaksMesh.setMatrixAt(i, _dummy.matrix);
       }
       streaksMesh.instanceMatrix.needsUpdate = true;
 
-      // Animate 3D rain streaks
       rainMesh.visible = isRain;
       if (isRain) {
         for (let i = 0; i < rainCount; i++) {
           const r = rainData[i];
           r.y -= dt * r.speed;
-          r.x -= dt * 3.8;
-          if (r.y < -6) {
-            r.y = 15;
-            r.x = (Math.random() - 0.5) * 32;
+          r.x -= dt * 3.5;
+          if (r.y < -2) {
+            r.y = 16;
+            r.x = (Math.random() - 0.5) * 28;
           }
           _dummy.position.set(r.x, r.y, r.z);
-          _dummy.rotation.set(0, 0, -0.22);
+          _dummy.rotation.set(0, 0, -0.2);
           _dummy.scale.setScalar(1);
           _dummy.updateMatrix();
           rainMesh.setMatrixAt(i, _dummy.matrix);
@@ -613,48 +681,18 @@ export const Sky3D: React.FC<Sky3DProps> = ({
         rainMesh.instanceMatrix.needsUpdate = true;
       }
 
-      // Hero vehicle choreography & strobes
-      const targetStageY = curMode === 'flight' ? 1.35 : -2.65;
-      const targetStageX = curMode === 'flight' ? 2.6 : 2.3;
-      const targetRoll =
-        curMode === 'flight'
-          ? Math.sin(elapsed * 0.75) * 0.085 - pointerX * 0.06
-          : Math.sin(elapsed * 1.4) * 0.012;
-      const targetPitch =
-        curMode === 'flight'
-          ? Math.cos(elapsed * 0.9) * 0.035 + (curActive && curProgress < 0.12 ? 0.14 : curProgress > 0.88 ? -0.1 : 0)
-          : 0;
+      const targetCamX = (isFlight ? -0.9 : -3.4) + pointerX * 0.65;
+      const targetCamY = (isFlight ? 2.55 : isTrain ? 2.15 : 2.05) - pointerY * 0.35;
+      const targetCamZ = isFlight ? 10.2 : 8.8;
+      const targetLookX = isFlight ? 0.75 : 0.55;
+      const targetLookY = isFlight ? 1.1 : 0.75;
+      const targetFov = curActive && !curPaused ? 54 : 49;
 
-      vehicleRoll = THREE.MathUtils.damp(vehicleRoll, targetRoll, 4.5, dt);
-      vehiclePitch = THREE.MathUtils.damp(vehiclePitch, targetPitch, 4.5, dt);
-
-      vehicleStage.position.set(
-        targetStageX + Math.sin(elapsed * 0.55) * (curMode === 'flight' ? 0.45 : 0.08),
-        targetStageY + Math.cos(elapsed * 0.9) * (curMode === 'flight' ? 0.28 : 0.04),
-        curMode === 'flight' ? 0.5 : 1.2
-      );
-      vehicleStage.rotation.set(vehiclePitch, -0.58, vehicleRoll);
-
-      // Blink navigation strobes on aircraft
-      if (curMode === 'flight') {
-        const pulse = Math.sin(elapsed * 6.0) > 0.65 ? 1.45 : 0.55;
-        airliner.strobes.forEach((s) => s.scale.setScalar(pulse));
-      } else {
-        const activeHandles = curMode === 'train' ? train : bus;
-        activeHandles.wheels.forEach((w) => {
-          w.rotation.x += dt * worldSpeed * 0.7;
-        });
-      }
-
-      // Smooth exponential camera damping + pointer parallax
-      const targetCamX = (curMode === 'flight' ? -0.8 : -1.1) + pointerX * 0.85;
-      const targetCamY = (curMode === 'flight' ? 2.75 : 0.45) - pointerY * 0.45;
-      const targetCamZ = curMode === 'flight' ? 10.6 : 9.4;
-      const targetFov = curActive && !curPaused ? 56 : 50;
-
-      camX = THREE.MathUtils.damp(camX, targetCamX, 3.2, dt);
-      camY = THREE.MathUtils.damp(camY, targetCamY, 3.2, dt);
-      camZ = THREE.MathUtils.damp(camZ, targetCamZ, 3.2, dt);
+      camX = THREE.MathUtils.damp(camX, targetCamX, 3.6, dt);
+      camY = THREE.MathUtils.damp(camY, targetCamY, 3.6, dt);
+      camZ = THREE.MathUtils.damp(camZ, targetCamZ, 3.6, dt);
+      lookX = THREE.MathUtils.damp(lookX, targetLookX, 3.6, dt);
+      lookY = THREE.MathUtils.damp(lookY, targetLookY, 3.6, dt);
       camFov = THREE.MathUtils.damp(camFov, targetFov, 2.8, dt);
 
       camera.position.set(camX, camY, camZ);
@@ -662,7 +700,7 @@ export const Sky3D: React.FC<Sky3DProps> = ({
         camera.fov = camFov;
         camera.updateProjectionMatrix();
       }
-      camera.lookAt(0.7, curMode === 'flight' ? 1.0 : -1.5, -6);
+      camera.lookAt(lookX, lookY, -5);
 
       renderer.render(scene, camera);
 
@@ -688,7 +726,7 @@ export const Sky3D: React.FC<Sky3DProps> = ({
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
 
       scene.traverse((obj) => {
-        if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
+        if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh || obj instanceof THREE.Points) {
           obj.geometry.dispose();
           if (Array.isArray(obj.material)) {
             obj.material.forEach((m) => m.dispose());
@@ -697,7 +735,6 @@ export const Sky3D: React.FC<Sky3DProps> = ({
           }
         }
       });
-      envTarget.dispose();
       renderer.dispose();
       if (renderer.domElement.parentElement === container) {
         container.removeChild(renderer.domElement);
